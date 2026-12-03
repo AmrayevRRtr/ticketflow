@@ -1,0 +1,30 @@
+# Service and platform ownership
+/identity-service/ @rDilshat
+/booking-service/ @dariabashar
+/catalog-service/ @zhnelka
+/payment-service/ @AmrayevRRtr
+/common/ @zhnelka
+/gateway/ @zhnelka
+/common/src/main/java/com/ticketflow/common/error/ @zhnelka
+/common/src/main/java/com/ticketflow/common/event/ @dariabashar
+/common/src/main/java/com/ticketflow/common/kafka/ @dariabashar
+/common/src/main/java/com/ticketflow/common/security/ @rDilshat
+/common/src/main/java/com/ticketflow/common/logging/ @AmrayevRRtr
+/common/src/main/java/com/ticketflow/common/metrics/ @AmrayevRRtr
+/gateway/src/main/java/com/ticketflow/gateway/security/ @rDilshat
+/gateway/src/test/**/e2e/ @AmrayevRRtr
+/.github/workflows/ @AmrayevRRtr
+/.githooks/ @AmrayevRRtr
+
+# Platform files within the service directories
+pom.xml @zhnelka
+Dockerfile @zhnelka
+/.dockerignore @zhnelka
+/.env.example @zhnelka
+/.github/CODEOWNERS @zhnelka
+/docker-compose.yml @zhnelka
+/infra/ @zhnelka
+/docs/architecture.md @zhnelka
+/docs/adr/0001-libraries.md @zhnelka
+/README.md @zhnelka
+/TEAM.md @zhnelka
