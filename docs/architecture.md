@@ -32,3 +32,9 @@ Booking calls Catalog at `GET /api/v1/shows/{id}/quote?seatIds=...` through a de
 ## Planned bonus items
 
 Transactional outbox and idempotent consumers, refresh tokens, an audit aspect, GitHub Actions CI, an end-to-end test of the booking flow, and caching of show details.
+
+## Platform
+
+Maven builds a shared `common` library, the reactive `gateway`, and the four Spring Boot services. The services use the servlet-only error advice from `common`. The gateway sets and forwards `X-Correlation-Id`, and it collects each service's OpenAPI document for Swagger UI.
+
+Compose starts PostgreSQL and Kafka before the business services. Their readiness probes include their own database connection. The gateway waits for the four services, and Prometheus scrapes the gateway, the four services, and its own metrics endpoint.
