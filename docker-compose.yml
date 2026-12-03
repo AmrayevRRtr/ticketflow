@@ -1,0 +1,157 @@
+name: ticketflow
+
+x-spring-environment: &spring-environment
+  SPRING_PROFILES_ACTIVE: docker
+  JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}"
+  JWT_ISSUER: "${JWT_ISSUER:?Set JWT_ISSUER in .env}"
+  JWT_TTL_MINUTES: "${JWT_TTL_MINUTES:?Set JWT_TTL_MINUTES in .env}"
+
+x-kafka-environment: &kafka-environment
+  <<: *spring-environment
+  KAFKA_BOOTSTRAP_SERVERS: "${KAFKA_BOOTSTRAP_SERVERS:?Set KAFKA_BOOTSTRAP_SERVERS in .env}"
+
+x-spring-healthcheck: &spring-healthcheck
+  test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8080/actuator/health/readiness"]
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 20s
+
+x-business-service: &business-service
+  depends_on:
+    postgres:
+      condition: service_healthy
+    kafka:
+      condition: service_healthy
+  healthcheck: *spring-healthcheck
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/usr/local/bin/ticketflow-postgres-entrypoint.sh"]
+    environment:
+      IDENTITY_DB_PASSWORD: "${IDENTITY_DB_PASSWORD:?Set IDENTITY_DB_PASSWORD in .env}"
+      CATALOG_DB_PASSWORD: "${CATALOG_DB_PASSWORD:?Set CATALOG_DB_PASSWORD in .env}"
+      BOOKING_DB_PASSWORD: "${BOOKING_DB_PASSWORD:?Set BOOKING_DB_PASSWORD in .env}"
+      PAYMENT_DB_PASSWORD: "${PAYMENT_DB_PASSWORD:?Set PAYMENT_DB_PASSWORD in .env}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/entrypoint.sh:/usr/local/bin/ticketflow-postgres-entrypoint.sh:ro
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/10-ticketflow.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  kafka:
+    image: apache/kafka:3.9.2
+    environment:
+      CLUSTER_ID: "gNfOB7GMR1CkKDa0K65LGQ"
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_LISTENERS: "INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka:9092,EXTERNAL://localhost:9094"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx128m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 20s
+
+  identity-service:
+    <<: *business-service
+    build:
+      context: .
+      dockerfile: identity-service/Dockerfile
+    environment:
+      <<: *spring-environment
+      IDENTITY_DB_PASSWORD: "${IDENTITY_DB_PASSWORD:?Set IDENTITY_DB_PASSWORD in .env}"
+      REFRESH_TTL_DAYS: "${REFRESH_TTL_DAYS:?Set REFRESH_TTL_DAYS in .env}"
+
+  catalog-service:
+    <<: *business-service
+    build:
+      context: .
+      dockerfile: catalog-service/Dockerfile
+    environment:
+      <<: *kafka-environment
+      CATALOG_DB_PASSWORD: "${CATALOG_DB_PASSWORD:?Set CATALOG_DB_PASSWORD in .env}"
+
+  booking-service:
+    <<: *business-service
+    build:
+      context: .
+      dockerfile: booking-service/Dockerfile
+    environment:
+      <<: *kafka-environment
+      BOOKING_DB_PASSWORD: "${BOOKING_DB_PASSWORD:?Set BOOKING_DB_PASSWORD in .env}"
+      CATALOG_SERVICE_URL: "${CATALOG_SERVICE_URL:?Set CATALOG_SERVICE_URL in .env}"
+
+  payment-service:
+    <<: *business-service
+    build:
+      context: .
+      dockerfile: payment-service/Dockerfile
+    environment:
+      <<: *kafka-environment
+      PAYMENT_DB_PASSWORD: "${PAYMENT_DB_PASSWORD:?Set PAYMENT_DB_PASSWORD in .env}"
+      PAYMENTS_PROVIDER: "${PAYMENTS_PROVIDER:?Set PAYMENTS_PROVIDER in .env}"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      <<: *spring-environment
+      CORS_ALLOWED_ORIGIN: "${CORS_ALLOWED_ORIGIN:?Set CORS_ALLOWED_ORIGIN in .env}"
+      IDENTITY_SERVICE_URL: "http://identity-service:8080"
+      CATALOG_SERVICE_URL: "${CATALOG_SERVICE_URL:?Set CATALOG_SERVICE_URL in .env}"
+      BOOKING_SERVICE_URL: "http://booking-service:8080"
+      PAYMENT_SERVICE_URL: "http://payment-service:8080"
+    depends_on:
+      identity-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      booking-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+    healthcheck: *spring-healthcheck
+
+  prometheus:
+    image: prom/prometheus:v3.5.5
+    volumes:
+      - ./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+volumes:
+  postgres-data:
+  kafka-data:
+  prometheus-data:
