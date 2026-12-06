@@ -19,7 +19,17 @@ The values in `.env.example` are placeholders for local development. Replace the
 - Aggregated Swagger UI at <http://localhost:8080/swagger-ui.html>
 - Gateway readiness at <http://localhost:8080/actuator/health/readiness>
 
-The Phase 0 baseline exposes application health, metrics and API documentation. Each service owner adds the business endpoints in later phases.
+Identity exposes registration, login, profile and user administration through the gateway. Run [the auth demo](http/auth.http) from IntelliJ's HTTP client.
+
+The Identity migration seeds three accounts for local demonstrations. Each uses the demo password `LocalDemo123!`.
+
+| Email | Role |
+| --- | --- |
+| `admin@ticketflow.test` | ADMIN |
+| `organiser@ticketflow.test` | ORGANISER |
+| `attendee@ticketflow.test` | ATTENDEE |
+
+See [service security](docs/security.md) for token settings and access rules.
 
 Inspect the Prometheus targets from inside the Compose network.
 

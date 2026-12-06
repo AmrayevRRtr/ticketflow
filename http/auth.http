@@ -1,0 +1,61 @@
+@baseUrl = http://localhost:8080
+@email = auth-http-demo@example.test
+@password = LocalRegistration123!
+
+### Register a demo attendee (a second run returns 409)
+POST {{baseUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{"email":"{{email}}","password":"{{password}}","displayName":"Auth demo"}
+
+### Log in as the attendee
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"{{email}}","password":"{{password}}"}
+
+> {%
+    client.test("login succeeds", function () { client.assert(response.status === 200); });
+    if (response.status === 200) {
+        client.global.set("identityAccess", response.body.accessToken);
+        client.global.set("identityRefresh", response.body.refreshToken);
+    }
+%}
+
+### Call a protected endpoint
+GET {{baseUrl}}/api/v1/users/me
+Authorization: Bearer {{identityAccess}}
+
+### Missing token (401)
+GET {{baseUrl}}/api/v1/users/me
+
+### Attendee calls an admin endpoint (403)
+GET {{baseUrl}}/api/v1/users
+Authorization: Bearer {{identityAccess}}
+
+### Rotate the refresh token
+POST {{baseUrl}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{"refreshToken":"{{identityRefresh}}"}
+
+> {%
+    client.test("refresh succeeds", function () { client.assert(response.status === 200); });
+    if (response.status === 200) {
+        client.global.set("identityAccess", response.body.accessToken);
+        client.global.set("identityRefresh", response.body.refreshToken);
+    }
+%}
+
+### Revoke the refresh token
+POST {{baseUrl}}/api/v1/auth/logout
+Authorization: Bearer {{identityAccess}}
+Content-Type: application/json
+
+{"refreshToken":"{{identityRefresh}}"}
+
+### The revoked refresh token returns 401
+POST {{baseUrl}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{"refreshToken":"{{identityRefresh}}"}
