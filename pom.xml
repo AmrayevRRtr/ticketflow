@@ -117,6 +117,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>${maven-test-plugins.version}</version>
                 <configuration>
+                    <!-- Unit and slice tests (*Test) run in surefire; *IT classes run in failsafe. -->
                     <includes>
                         <include>**/*Test.java</include>
                     </includes>
@@ -127,6 +128,8 @@
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <version>${maven-test-plugins.version}</version>
                 <configuration>
+                    <!-- Spring Boot repackages the jar, so integration tests use the plain compiled classes. -->
+                    <classesDirectory>${project.build.outputDirectory}</classesDirectory>
                     <includes>
                         <include>**/*IT.java</include>
                     </includes>
