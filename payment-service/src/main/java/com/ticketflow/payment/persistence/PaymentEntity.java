@@ -47,7 +47,7 @@ public class PaymentEntity {
     @Version
     private Long version;
     @OneToMany(mappedBy = "payment", cascade = CascadeType.ALL, orphanRemoval = true)
-    @OrderBy("attemptNumber")
+    @OrderBy("number")
     private List<PaymentAttemptEntity> attempts = new ArrayList<>();
 
     protected PaymentEntity() {
