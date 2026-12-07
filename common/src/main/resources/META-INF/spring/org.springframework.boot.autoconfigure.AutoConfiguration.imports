@@ -1,1 +1,2 @@
 com.ticketflow.common.error.ProblemDetailAutoConfiguration
+com.ticketflow.common.security.ServletSecurityAutoConfiguration

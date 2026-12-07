@@ -1,5 +1,9 @@
 package com.ticketflow.gateway;
 
+import com.ticketflow.common.security.JwtProperties;
+import com.ticketflow.common.security.JwtSecurity;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterAll;
@@ -22,6 +26,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 class GatewayApplicationTest {
 
+    private static final JwtProperties JWT = new JwtProperties(
+            "test-secret-for-ticketflow-gateway-tests-only", "ticketflow-gateway-tests", 15);
+    private static final JwtSecurity.Issuer ISSUER = new JwtSecurity.Issuer(JWT);
     private static final String ALLOWED_ORIGIN = "https://ticketflow.test";
     private static final String CORRELATION_HEADER = "X-Correlation-Id";
     private static final String DOWNSTREAM_CORRELATION_HEADER = "X-Downstream-Correlation-Id";
@@ -42,6 +49,9 @@ class GatewayApplicationTest {
 
     @DynamicPropertySource
     static void gatewaySettings(DynamicPropertyRegistry properties) {
+        properties.add("ticketflow.security.jwt.secret", JWT::secret);
+        properties.add("ticketflow.security.jwt.issuer", JWT::issuer);
+        properties.add("ticketflow.security.jwt.ttl-minutes", JWT::ttlMinutes);
         properties.add("ticketflow.gateway.identity-service-url", () -> addressOf(IDENTITY));
         properties.add("ticketflow.gateway.catalog-service-url", () -> addressOf(CATALOG));
         properties.add("ticketflow.gateway.booking-service-url", () -> addressOf(BOOKING));
@@ -71,6 +81,7 @@ class GatewayApplicationTest {
     @Test
     void returnsGeneratedCorrelationIdAndForwardsItToTheBackend() {
         HttpHeaders headers = client.get().uri("/api/v1/shows")
+                .headers(headersToSend -> headersToSend.setBearerAuth(accessToken()))
                 .exchange().expectStatus().isOk()
                 .expectBody().returnResult().getResponseHeaders();
 
@@ -127,19 +138,36 @@ class GatewayApplicationTest {
                 .expectBody().jsonPath("$.status").isEqualTo("UP");
 
         client.get().uri("/api/v1/unknown")
+                .headers(headers -> headers.setBearerAuth(accessToken()))
                 .exchange().expectStatus().isNotFound()
                 .expectHeader().exists(CORRELATION_HEADER)
                 .expectHeader().doesNotExist(DOWNSTREAM_PATH_HEADER);
     }
 
+    @Test
+    void rejectsMissingOrMalformedTokensBeforeRouting() {
+        client.get().uri("/api/v1/users/me")
+                .exchange().expectStatus().isUnauthorized()
+                .expectHeader().doesNotExist(DOWNSTREAM_PATH_HEADER)
+                .expectHeader().valueEquals(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+                .expectBody().jsonPath("$.code").isEqualTo("UNAUTHORIZED")
+                .jsonPath("$.correlationId").isNotEmpty();
+
+        client.get().uri("/api/v1/users/me")
+                .headers(headers -> headers.setBearerAuth("invalid"))
+                .exchange().expectStatus().isUnauthorized()
+                .expectHeader().doesNotExist(DOWNSTREAM_PATH_HEADER);
+    }
+
     private void assertRoute(String path, String downstream) {
+        String token = accessToken();
         client.get().uri(path)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer sample")
+                .headers(headers -> headers.setBearerAuth(token))
                 .header(CORRELATION_HEADER, "client-correlation-id")
                 .exchange().expectStatus().isOk()
                 .expectHeader().valueEquals(CORRELATION_HEADER, "client-correlation-id")
                 .expectHeader().valueEquals(DOWNSTREAM_CORRELATION_HEADER, "client-correlation-id")
-                .expectHeader().valueEquals(DOWNSTREAM_AUTHORIZATION_HEADER, "Bearer sample")
+                .expectHeader().valueEquals(DOWNSTREAM_AUTHORIZATION_HEADER, "Bearer " + token)
                 .expectHeader().valueEquals(DOWNSTREAM_PATH_HEADER, path)
                 .expectBody(String.class).isEqualTo(downstream);
     }
@@ -162,6 +190,10 @@ class GatewayApplicationTest {
                                 request.requestHeaders().get(HttpHeaders.AUTHORIZATION, ""))
                         .sendString(Mono.just(name)))
                 .bindNow();
+    }
+
+    private static String accessToken() {
+        return ISSUER.issue(UUID.randomUUID(), "gateway-test@example.test", List.of("ATTENDEE"), Instant.now());
     }
 
     private static String addressOf(DisposableServer server) {

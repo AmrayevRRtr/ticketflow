@@ -1,0 +1,2 @@
+infra/postgres/entrypoint.sh text eol=lf
+infra/postgres/init.sql text eol=lf

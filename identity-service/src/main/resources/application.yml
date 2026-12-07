@@ -13,6 +13,11 @@ spring:
   flyway:
     enabled: true
 
+logging:
+  structured:
+    format:
+      console: ecs
+
 management:
   endpoints:
     web:
@@ -28,6 +33,11 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+
+ticketflow:
+  security:
+    refresh:
+      ttl-days: ${REFRESH_TTL_DAYS}
 
 ---
 spring:
