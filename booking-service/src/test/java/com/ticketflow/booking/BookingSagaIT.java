@@ -36,6 +36,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -53,6 +54,7 @@ import org.testcontainers.kafka.KafkaContainer;
         "ticketflow.security.jwt.issuer=" + BookingSagaIT.JWT_ISSUER,
         "ticketflow.security.jwt.ttl-minutes=15"
 })
+@ActiveProfiles("stub-catalog")
 @Testcontainers
 class BookingSagaIT {
 

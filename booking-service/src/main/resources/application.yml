@@ -16,6 +16,16 @@ spring:
 booking:
   # Contract v1.5: a user cancellation is refunded only if the show starts in at least this many hours.
   refund-window-hours: ${REFUND_WINDOW_HOURS:24}
+  # Contract section 7: synchronous quote from catalog-service behind the circuit breaker "catalog".
+  catalog:
+    base-url: ${CATALOG_SERVICE_URL:http://localhost:8082}
+    connect-timeout: 1s
+    read-timeout: 2s
+    breaker:
+      sliding-window-size: 5
+      minimum-calls: 3
+      failure-rate-percent: 50
+      open-duration: 10s
 
 management:
   endpoints:
