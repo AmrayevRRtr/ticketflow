@@ -17,6 +17,7 @@ import com.ticketflow.payment.persistence.PaymentStore;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -105,6 +106,27 @@ public class PaymentService {
         store.update(payment);
         metrics.processed(PaymentStatus.REFUNDED);
         return payment;
+    }
+
+    /**
+     * Refund triggered by BookingCancelled. Only a SUCCEEDED payment is refunded; anything else
+     * (no payment, FAILED, already REFUNDED) is ignored, so a repeated event changes nothing.
+     */
+    @Audited("PAYMENT_REFUNDED")
+    @Transactional
+    public Optional<Payment> refundCancelledBooking(UUID bookingId, String reason) {
+        Optional<Payment> found = store.findByBookingId(bookingId);
+        if (found.isEmpty() || found.get().getStatus() != PaymentStatus.SUCCEEDED) {
+            LOGGER.info("Booking {} cancelled; no succeeded payment to refund ({})", bookingId,
+                    found.map(payment -> payment.getStatus().name()).orElse("no payment"));
+            return Optional.empty();
+        }
+        Payment payment = found.get();
+        payment.refund(reason, clock.instant());
+        store.update(payment);
+        metrics.processed(PaymentStatus.REFUNDED);
+        LOGGER.info("Payment {} refunded for cancelled booking {}", payment.getId(), bookingId);
+        return Optional.of(payment);
     }
 
     @Transactional(readOnly = true)
