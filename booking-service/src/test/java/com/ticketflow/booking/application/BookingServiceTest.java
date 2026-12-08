@@ -19,6 +19,7 @@ import com.ticketflow.common.error.ConflictException;
 import com.ticketflow.common.error.ForbiddenException;
 import com.ticketflow.common.error.NotFoundException;
 import com.ticketflow.common.event.BookingCancelled;
+import com.ticketflow.common.event.BookingConfirmed;
 import com.ticketflow.common.event.BookingCreated;
 import com.ticketflow.common.security.CurrentUser;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -157,6 +158,79 @@ class BookingServiceTest {
         assertThatThrownBy(() -> service.cancel(booking.getId(), user(UUID.randomUUID(), "ATTENDEE")))
                 .isInstanceOf(ForbiddenException.class);
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+    }
+
+    @Test
+    void paymentSucceededConfirmsAPendingBookingAndRaisesBookingConfirmed() {
+        Booking booking = stored(BookingStatus.PENDING);
+
+        service.confirmAfterPayment(booking.getId());
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+        verify(store).update(booking);
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(events).publishEvent(event.capture());
+        assertThat(event.getValue()).isInstanceOfSatisfying(BookingConfirmed.class, confirmed -> {
+            assertThat(confirmed.bookingId()).isEqualTo(booking.getId());
+            assertThat(confirmed.seatIds()).containsExactly(seat1);
+        });
+    }
+
+    @Test
+    void paymentFailedCancelsAPendingBookingAndRaisesBookingCancelled() {
+        Booking booking = stored(BookingStatus.PENDING);
+
+        service.cancelAfterFailedPayment(booking.getId());
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(events).publishEvent(event.capture());
+        assertThat(event.getValue()).isInstanceOfSatisfying(BookingCancelled.class, cancelled ->
+                assertThat(cancelled.reason()).isEqualTo(BookingCancelled.Reason.PAYMENT_FAILED));
+    }
+
+    @Test
+    void seatsHoldRejectedRejectsAPendingBookingWithoutAnEvent() {
+        Booking booking = stored(BookingStatus.PENDING);
+
+        service.rejectAfterFailedHold(booking.getId());
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.REJECTED);
+        verify(store).update(booking);
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void sagaEventsForABookingInATerminalStatusAreIgnored() {
+        Booking rejected = stored(BookingStatus.REJECTED);
+        Booking cancelled = stored(BookingStatus.CANCELLED);
+
+        service.confirmAfterPayment(rejected.getId());
+        service.cancelAfterFailedPayment(cancelled.getId());
+        service.rejectAfterFailedHold(cancelled.getId());
+
+        assertThat(rejected.getStatus()).isEqualTo(BookingStatus.REJECTED);
+        assertThat(cancelled.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+        verify(store, never()).update(any());
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void aRepeatedPaymentSucceededForAConfirmedBookingIsIgnored() {
+        Booking confirmed = stored(BookingStatus.CONFIRMED);
+
+        service.confirmAfterPayment(confirmed.getId());
+
+        verify(store, never()).update(any());
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void aSagaEventForAnUnknownBookingFailsSoItEndsInTheDlt() {
+        when(store.findById(any())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.confirmAfterPayment(UUID.randomUUID()))
+                .isInstanceOf(NotFoundException.class);
     }
 
     @Test

@@ -24,6 +24,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -34,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class BookingService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(BookingService.class);
     static final Instant SEARCH_START = Instant.EPOCH;
     static final Instant SEARCH_END = Instant.parse("9999-12-31T00:00:00Z");
 
@@ -111,6 +114,56 @@ public class BookingService {
         store.update(booking);
         events.publishEvent(BookingEvents.cancelled(booking, now));
         return booking;
+    }
+
+    /** PaymentSucceeded: PENDING -> CONFIRMED and BookingConfirmed (catalog marks the seats SOLD). */
+    @Transactional
+    public void confirmAfterPayment(UUID bookingId) {
+        Booking booking = load(bookingId);
+        if (ignoredBecauseNotPending(booking, "PaymentSucceeded")) {
+            return;
+        }
+        Instant now = clock.instant();
+        booking.confirm(now);
+        store.update(booking);
+        events.publishEvent(BookingEvents.confirmed(booking, now));
+    }
+
+    /** PaymentFailed (compensation): PENDING -> CANCELLED (PAYMENT_FAILED) and BookingCancelled (catalog releases). */
+    @Transactional
+    public void cancelAfterFailedPayment(UUID bookingId) {
+        Booking booking = load(bookingId);
+        if (ignoredBecauseNotPending(booking, "PaymentFailed")) {
+            return;
+        }
+        Instant now = clock.instant();
+        booking.cancelAfterPaymentFailure(now);
+        store.update(booking);
+        events.publishEvent(BookingEvents.cancelled(booking, now));
+    }
+
+    /** SeatsHoldRejected: PENDING -> REJECTED. Nothing was held or charged, so no event is needed. */
+    @Transactional
+    public void rejectAfterFailedHold(UUID bookingId) {
+        Booking booking = load(bookingId);
+        if (ignoredBecauseNotPending(booking, "SeatsHoldRejected")) {
+            return;
+        }
+        booking.reject(clock.instant());
+        store.update(booking);
+    }
+
+    /**
+     * Saga events only move a PENDING booking. A booking that already left PENDING (a terminal
+     * status, or CONFIRMED after a repeated PaymentSucceeded) means the event was already handled
+     * or arrived late: it is logged and ignored, so redelivery is harmless.
+     */
+    private static boolean ignoredBecauseNotPending(Booking booking, String eventName) {
+        if (booking.getStatus() == BookingStatus.PENDING) {
+            return false;
+        }
+        LOGGER.info("Ignoring {} for booking {}: it is already {}", eventName, booking.getId(), booking.getStatus());
+        return true;
     }
 
     /** Counts per status, with 0 for statuses that have no bookings. */
