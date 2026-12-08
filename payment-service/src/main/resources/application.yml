@@ -13,6 +13,11 @@ spring:
   flyway:
     enabled: true
 
+payments:
+  provider: ${PAYMENTS_PROVIDER:stub}
+  sandbox:
+    limit-minor: 1000000
+
 management:
   endpoints:
     web:

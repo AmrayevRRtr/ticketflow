@@ -1,0 +1,58 @@
+# Payment endpoints through the gateway. Payments are created by the booking flow (SeatsHeld),
+# so book seats first, then set paymentId and bookingId below.
+@baseUrl = http://localhost:8080
+@paymentId = 00000000-0000-0000-0000-000000000000
+@bookingId = 00000000-0000-0000-0000-000000000000
+
+### Log in as the seeded attendee
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"attendee@ticketflow.test","password":"LocalDemo123!"}
+
+> {% client.global.set("attendeeToken", response.body.accessToken); %}
+
+### Log in as the seeded admin
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"admin@ticketflow.test","password":"LocalDemo123!"}
+
+> {% client.global.set("adminToken", response.body.accessToken); %}
+
+### My payments (attendee sees only own; filter by status and time)
+GET {{baseUrl}}/api/v1/payments?status=SUCCEEDED&from=2026-01-01T00:00:00Z&page=0&size=20
+Authorization: Bearer {{attendeeToken}}
+
+### One payment (owner or ADMIN, 403 for someone else)
+GET {{baseUrl}}/api/v1/payments/{{paymentId}}
+Authorization: Bearer {{attendeeToken}}
+
+### Payment of a booking
+GET {{baseUrl}}/api/v1/payments/by-booking/{{bookingId}}
+Authorization: Bearer {{attendeeToken}}
+
+### Provider attempts (tok_flaky shows 3)
+GET {{baseUrl}}/api/v1/payments/{{paymentId}}/attempts
+Authorization: Bearer {{attendeeToken}}
+
+### Refund as attendee (403)
+POST {{baseUrl}}/api/v1/payments/{{paymentId}}/refund
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{"reason":"Customer request"}
+
+### Refund as ADMIN (200; a second call returns 409)
+POST {{baseUrl}}/api/v1/payments/{{paymentId}}/refund
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"reason":"Customer request"}
+
+### Totals per status (ADMIN)
+GET {{baseUrl}}/api/v1/payments/stats
+Authorization: Bearer {{adminToken}}
+
+### Missing token (401)
+GET {{baseUrl}}/api/v1/payments
