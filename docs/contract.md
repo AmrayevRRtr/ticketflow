@@ -1,4 +1,4 @@
-# TicketFlow service contract, version 1.3
+# TicketFlow service contract, version 1.5
 
 Agreed by the whole team. It describes ports, REST endpoints, Kafka events, roles and environment variables for all four services. Changes go through a pull request approved by all four members.
 
@@ -76,7 +76,7 @@ Domain rules (unit tested): 5 consecutive failed logins lock the account for 15 
 | DELETE /api/v1/shows/{id} | owner or ADMIN | 204; 409 if any seat is SOLD |
 | GET /api/v1/shows/{id}/quote?seatIds=a,b | any role | used synchronously by booking-service (section 7) |
 
-Quote response: {showId, status, startsAt, currency, totalMinor, seats:[{seatId, label, priceMinor, status}]}; 404 for unknown show or seat. Domain rules (unit tested): a seat moves AVAILABLE to HELD to SOLD, or HELD back to AVAILABLE, and nothing else; a show cannot be published without seats. Seat has @Version.
+Quote response: {showId, status, startsAt, currency, totalMinor, seats:[{seatId, label, priceMinor, status}]}; 404 for unknown show or seat. Domain rules (unit tested): a seat moves AVAILABLE to HELD to SOLD, or HELD back to AVAILABLE; a SOLD seat goes back to AVAILABLE only when a BookingCancelled with reason USER_REQUEST releases it, and nothing else; a show cannot be published without seats. Seat has @Version.
 
 ### booking-service (B): Booking 1..* BookingItem
 
@@ -85,7 +85,7 @@ Quote response: {showId, status, startsAt, currency, totalMinor, seats:[{seatId,
 | POST /api/v1/bookings | ATTENDEE | showId, seatIds (1..6), paymentToken. 201 + Location, status PENDING; 409 if show not PUBLISHED or a seat not AVAILABLE; 503 + Retry-After when the circuit breaker is open |
 | GET /api/v1/bookings/{id} | owner or ADMIN | 403 for someone else's booking |
 | GET /api/v1/bookings | ATTENDEE own, ADMIN all | paged search: status, showId, from, to |
-| POST /api/v1/bookings/{id}/cancel | owner or ADMIN | only CONFIRMED and show not started, otherwise 409 |
+| POST /api/v1/bookings/{id}/cancel | owner or ADMIN | only CONFIRMED and show not started, otherwise 409; response includes refundEligible (true when the show starts in at least REFUND_WINDOW_HOURS hours) |
 | GET /api/v1/bookings/{id}/items | owner or ADMIN | |
 | GET /api/v1/bookings/stats | ADMIN | counts per status |
 
@@ -115,7 +115,8 @@ Failure and compensation:
 
 - SeatsHoldRejected: the booking becomes REJECTED.
 - PaymentFailed: the booking becomes CANCELLED (reason PAYMENT_FAILED), BookingCancelled is published and catalog releases the seats (compensation). Demo: book with token tok_declined.
-- The user cancels a CONFIRMED booking: it becomes CANCELLED (USER_REQUEST), catalog releases the seats and payment-service refunds the payment.
+- The user (or ADMIN) cancels a CONFIRMED booking before the show starts: the booking becomes CANCELLED (USER_REQUEST) and BookingCancelled is published; catalog releases the seats (SOLD back to AVAILABLE) so they can be sold again. The refund depends on time: if the show starts in at least REFUND_WINDOW_HOURS (default 24) hours, booking-service sets refundEligible = true and payment-service refunds the whole payment (status REFUNDED; no partial refunds, no fees; the refund is only recorded, no money is really moved). If the show starts sooner, the cancel is still accepted and the seats are still released, but refundEligible = false and the payment stays SUCCEEDED (non-refundable). After the show has started the cancel is rejected with 409. PENDING bookings cannot be cancelled by the user (the saga is still running); they end as CONFIRMED, CANCELLED or REJECTED by events.
+- PaymentFailed or a rejected payment never needs a refund: BookingCancelled with reason PAYMENT_FAILED always has refundEligible = false.
 - Handlers are idempotent: an event for an aggregate already in a terminal state is ignored and logged, and every consumer also records processed messageIds (section 6).
 
 ## 6. Kafka
@@ -134,7 +135,7 @@ Event classes live in common.event (Java records, JSON with an eventType discrim
 | --- | --- |
 | BookingCreated | userId, showId, seatIds, totalMinor, currency, paymentToken |
 | BookingConfirmed | userId, showId, seatIds |
-| BookingCancelled | userId, showId, seatIds, reason (USER_REQUEST or PAYMENT_FAILED) |
+| BookingCancelled | userId, showId, seatIds, reason (USER_REQUEST or PAYMENT_FAILED), refundEligible (boolean) |
 | SeatsHeld | userId, showId, seatIds, totalMinor, currency, paymentToken |
 | SeatsHoldRejected | showId, seatIds, reason (SEAT_UNAVAILABLE, SHOW_NOT_PUBLISHED, CONFLICT) |
 | PaymentSucceeded | paymentId, totalMinor, currency |
@@ -159,7 +160,7 @@ booking-service calls catalog-service GET /api/v1/shows/{id}/quote. Spring HTTP 
 
 ## 9. Environment variables (.env.example, committed with placeholders only)
 
-JWT_SECRET, JWT_ISSUER, JWT_TTL_MINUTES, REFRESH_TTL_DAYS, CORS_ALLOWED_ORIGIN, KAFKA_BOOTSTRAP_SERVERS, IDENTITY_DB_PASSWORD, CATALOG_DB_PASSWORD, BOOKING_DB_PASSWORD, PAYMENT_DB_PASSWORD, PAYMENTS_PROVIDER, CATALOG_SERVICE_URL.
+JWT_SECRET, JWT_ISSUER, JWT_TTL_MINUTES, REFRESH_TTL_DAYS, CORS_ALLOWED_ORIGIN, KAFKA_BOOTSTRAP_SERVERS, IDENTITY_DB_PASSWORD, CATALOG_DB_PASSWORD, BOOKING_DB_PASSWORD, PAYMENT_DB_PASSWORD, PAYMENTS_PROVIDER, CATALOG_SERVICE_URL. Optional with a default: REFUND_WINDOW_HOURS (24).
 
 ## 10. Who edits what
 
