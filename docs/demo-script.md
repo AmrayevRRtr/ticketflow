@@ -75,6 +75,51 @@ Through the booking flow (`POST /api/v1/bookings`) the same id also reaches cata
 
 Open gaps, tracked with the owners: the gateway does not log a line with the id yet (reactive filter, owner C); the booking flow needs booking and catalog endpoints and the Kafka interceptors wired in common.kafka (owners B and C).
 
+## Payment flow over Kafka (without catalog and booking)
+
+Publish a SeatsHeld event by hand, the way catalog-service will. Change `tok_ok` to `tok_declined` or `tok_flaky`:
+
+```sh
+BOOKING=$(uuidgen | tr A-Z a-z); TOKEN=tok_ok
+printf 'X-Correlation-Id:manual-%s#%s|{"eventType":"SeatsHeld","messageId":"%s","occurredAt":"2026-12-08T10:00:00Z","bookingId":"%s","userId":"00000000-0000-0000-0000-00000000c001","showId":"%s","seatIds":["%s"],"totalMinor":40000,"currency":"KZT","paymentToken":"%s"}\n' \
+  "$TOKEN" "$BOOKING" "$(uuidgen | tr A-Z a-z)" "$BOOKING" "$(uuidgen | tr A-Z a-z)" "$(uuidgen | tr A-Z a-z)" "$TOKEN" \
+  | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 \
+      --topic inventory.events --property parse.headers=true --property headers.delimiter='#' \
+      --property parse.key=true --property key.separator='|'
+```
+
+Watch the result and the attempts:
+
+```sh
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
+  --topic payment.events --from-beginning --property print.key=true --property print.headers=true   # Ctrl+C to stop
+docker compose exec -T postgres psql -U postgres -d payment_db -c \
+  "select p.booking_id, p.status, p.failure_reason, count(a.id) attempts from payments p join payment_attempts a on a.payment_id = p.id group by 1, 2, 3;"
+```
+
+| Token | payment.events | Database |
+| --- | --- | --- |
+| `tok_ok` | `PaymentSucceeded` | SUCCEEDED, 1 attempt |
+| `tok_declined` | `PaymentFailed`, `"reason":"CARD_DECLINED"` | FAILED, 1 attempt (no retry) |
+| `tok_flaky` | `PaymentSucceeded` | SUCCEEDED, 3 attempts (two PROVIDER_ERROR, then approved) |
+
+- Send the same command again with the same `BOOKING`: still one payment, and the result event is published again with the same `messageId`.
+- The header `X-Correlation-Id:manual-<token>` appears on the result event and as `correlationId` in `docker compose logs payment-service`.
+- `payments_processed_total` in Prometheus grows by result.
+
+Refund through a cancellation (payment must be SUCCEEDED):
+
+```sh
+printf '%s|{"eventType":"BookingCancelled","messageId":"%s","occurredAt":"2026-12-08T10:05:00Z","bookingId":"%s","userId":"00000000-0000-0000-0000-00000000c001","showId":"%s","seatIds":[],"reason":"USER_REQUEST"}\n' \
+  "$BOOKING" "$(uuidgen | tr A-Z a-z)" "$BOOKING" "$(uuidgen | tr A-Z a-z)" \
+  | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 \
+      --topic booking.events --property parse.key=true --property key.separator='|'
+```
+
+Expected: status REFUNDED, refund reason `Booking cancelled: USER_REQUEST`, `payments_processed_total{result="refunded"}` +1.
+
+Malformed event: `echo 'bad|{not json' | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic inventory.events --property parse.key=true --property key.separator='|'` goes straight to `inventory.events.DLT` (read it with the consumer command above and `--topic inventory.events.DLT`).
+
 ```sh
 docker compose -f docker-compose.yml -f infra/compose.debug.yml down   # stop; add -v to also drop the volumes
 ```
