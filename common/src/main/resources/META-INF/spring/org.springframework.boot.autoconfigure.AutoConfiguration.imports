@@ -2,3 +2,4 @@ com.ticketflow.common.error.ProblemDetailAutoConfiguration
 com.ticketflow.common.security.ServletSecurityAutoConfiguration
 com.ticketflow.common.logging.LoggingAutoConfiguration
 com.ticketflow.common.metrics.MetricsAutoConfiguration
+com.ticketflow.common.kafka.KafkaEventsAutoConfiguration
