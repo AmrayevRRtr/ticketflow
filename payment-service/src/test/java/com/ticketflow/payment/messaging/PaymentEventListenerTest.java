@@ -112,7 +112,7 @@ class PaymentEventListenerTest {
     void bookingCancelledAsksForARefundAndOtherBookingEventsAreIgnored() {
         UUID bookingId = UUID.randomUUID();
         listener().onBookingEvent(new BookingCancelled(UUID.randomUUID(), NOW, bookingId, UUID.randomUUID(),
-                UUID.randomUUID(), List.of(), BookingCancelled.Reason.USER_REQUEST));
+                UUID.randomUUID(), List.of(), BookingCancelled.Reason.USER_REQUEST, true));
         verify(payments).refundCancelledBooking(bookingId, "Booking cancelled: USER_REQUEST");
 
         listener().onBookingEvent(new BookingConfirmed(UUID.randomUUID(), NOW, UUID.randomUUID(), UUID.randomUUID(),

@@ -1,10 +1,12 @@
 package com.ticketflow.booking.application;
 
 import java.time.Clock;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(BookingProperties.class)
 class BookingConfiguration {
 
     /** One clock for all time decisions, so tests can use a fixed one. */

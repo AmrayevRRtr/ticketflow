@@ -15,6 +15,7 @@ class BookingTest {
 
     private static final Instant NOW = Instant.parse("2026-12-08T10:00:00Z");
     private static final Instant SHOW_STARTS = NOW.plus(Duration.ofDays(7));
+    private static final Duration WINDOW = Duration.ofHours(24);
     private final UUID user = UUID.randomUUID();
     private final UUID show = UUID.randomUUID();
 
@@ -78,6 +79,7 @@ class BookingTest {
         cancelled.cancelAfterPaymentFailure(NOW);
         assertThat(cancelled.getStatus()).isEqualTo(BookingStatus.CANCELLED);
         assertThat(cancelled.getCancelReason()).isEqualTo(CancelReason.PAYMENT_FAILED);
+        assertThat(cancelled.isRefundEligible()).isFalse();
     }
 
     @Test
@@ -91,44 +93,79 @@ class BookingTest {
     }
 
     @Test
-    void theUserCancelsAConfirmedBookingBeforeTheShow() {
-        Booking booking = pending();
-        booking.confirm(NOW);
+    void cancellingLongBeforeTheShowReleasesTheBookingWithARefund() {
+        Booking booking = confirmed();
 
-        booking.cancelByUser(NOW.plusSeconds(60));
+        boolean refund = booking.cancelByUser(SHOW_STARTS.minus(Duration.ofDays(3)), WINDOW);
 
+        assertThat(refund).isTrue();
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
         assertThat(booking.getCancelReason()).isEqualTo(CancelReason.USER_REQUEST);
+        assertThat(booking.isRefundEligible()).isTrue();
+    }
+
+    @Test
+    void cancellingExactlyTheWindowBeforeTheShowIsStillRefunded() {
+        Booking booking = confirmed();
+
+        assertThat(booking.cancelByUser(SHOW_STARTS.minus(WINDOW), WINDOW)).isTrue();
+    }
+
+    @Test
+    void cancellingOneMinuteInsideTheWindowIsAcceptedWithoutARefund() {
+        Booking booking = confirmed();
+
+        boolean refund = booking.cancelByUser(SHOW_STARTS.minus(WINDOW).plus(Duration.ofMinutes(1)), WINDOW);
+
+        assertThat(refund).isFalse();
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+        assertThat(booking.isRefundEligible()).isFalse();
+    }
+
+    @Test
+    void aZeroWindowRefundsEveryCancellationBeforeTheShow() {
+        assertThat(confirmed().cancelByUser(SHOW_STARTS.minusSeconds(1), Duration.ZERO)).isTrue();
     }
 
     @Test
     void theUserCannotCancelAPendingBooking() {
         Booking booking = pending();
 
-        assertThatThrownBy(() -> booking.cancelByUser(NOW))
+        assertThatThrownBy(() -> booking.cancelByUser(NOW, WINDOW))
                 .isInstanceOf(BookingRuleException.class).hasMessageContaining("CONFIRMED");
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.PENDING);
+        assertThat(booking.isRefundEligible()).isFalse();
     }
 
     @Test
     void theUserCannotCancelOnceTheShowHasStarted() {
-        Booking booking = pending();
-        booking.confirm(NOW);
+        Booking booking = confirmed();
 
-        assertThatThrownBy(() -> booking.cancelByUser(SHOW_STARTS))
+        assertThatThrownBy(() -> booking.cancelByUser(SHOW_STARTS, WINDOW))
                 .isInstanceOf(BookingRuleException.class).hasMessageContaining("started");
-        assertThatThrownBy(() -> booking.cancelByUser(SHOW_STARTS.plusSeconds(1)))
+        assertThatThrownBy(() -> booking.cancelByUser(SHOW_STARTS.plusSeconds(1), WINDOW))
                 .isInstanceOf(BookingRuleException.class);
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
     }
 
     @Test
     void aCancelledBookingCannotBeCancelledAgain() {
+        Booking booking = confirmed();
+        booking.cancelByUser(NOW, WINDOW);
+
+        assertThatThrownBy(() -> booking.cancelByUser(NOW, WINDOW)).isInstanceOf(BookingRuleException.class);
+    }
+
+    @Test
+    void aNegativeWindowIsAProgrammingError() {
+        assertThatThrownBy(() -> confirmed().cancelByUser(NOW, Duration.ofHours(-1)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private Booking confirmed() {
         Booking booking = pending();
         booking.confirm(NOW);
-        booking.cancelByUser(NOW);
-
-        assertThatThrownBy(() -> booking.cancelByUser(NOW)).isInstanceOf(BookingRuleException.class);
+        return booking;
     }
 
     private Booking pending() {

@@ -49,7 +49,7 @@ class BookingServiceTest {
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final BookingService service = new BookingService(store, catalog, events,
-            Clock.fixed(NOW, ZoneOffset.UTC), meters);
+            Clock.fixed(NOW, ZoneOffset.UTC), new BookingProperties(24), meters);
 
     private final UUID attendeeId = UUID.randomUUID();
     private final CurrentUser attendee = user(attendeeId, "ATTENDEE");
@@ -129,17 +129,34 @@ class BookingServiceTest {
     }
 
     @Test
-    void cancelOfAConfirmedBookingSavesItAndRaisesBookingCancelled() {
+    void cancelLongBeforeTheShowRaisesBookingCancelledWithARefund() {
         Booking booking = stored(BookingStatus.CONFIRMED);
 
         service.cancel(booking.getId(), attendee);
 
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+        assertThat(booking.isRefundEligible()).isTrue();
         verify(store).update(booking);
         ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
         verify(events).publishEvent(event.capture());
+        assertThat(event.getValue()).isInstanceOfSatisfying(BookingCancelled.class, cancelled -> {
+            assertThat(cancelled.reason()).isEqualTo(BookingCancelled.Reason.USER_REQUEST);
+            assertThat(cancelled.refundEligible()).isTrue();
+        });
+    }
+
+    @Test
+    void cancelInsideTheConfiguredWindowRaisesBookingCancelledWithoutARefund() {
+        // The show starts in 5 days; a 6-day window makes the cancellation non-refundable.
+        BookingService strict = new BookingService(store, catalog, events, Clock.fixed(NOW, ZoneOffset.UTC),
+                new BookingProperties(6 * 24), meters);
+        Booking booking = stored(BookingStatus.CONFIRMED);
+
+        assertThat(strict.cancel(booking.getId(), attendee).isRefundEligible()).isFalse();
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(events).publishEvent(event.capture());
         assertThat(event.getValue()).isInstanceOfSatisfying(BookingCancelled.class, cancelled ->
-                assertThat(cancelled.reason()).isEqualTo(BookingCancelled.Reason.USER_REQUEST));
+                assertThat(cancelled.refundEligible()).isFalse());
     }
 
     @Test
@@ -185,8 +202,10 @@ class BookingServiceTest {
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
         ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
         verify(events).publishEvent(event.capture());
-        assertThat(event.getValue()).isInstanceOfSatisfying(BookingCancelled.class, cancelled ->
-                assertThat(cancelled.reason()).isEqualTo(BookingCancelled.Reason.PAYMENT_FAILED));
+        assertThat(event.getValue()).isInstanceOfSatisfying(BookingCancelled.class, cancelled -> {
+            assertThat(cancelled.reason()).isEqualTo(BookingCancelled.Reason.PAYMENT_FAILED);
+            assertThat(cancelled.refundEligible()).isFalse();
+        });
     }
 
     @Test
@@ -271,7 +290,7 @@ class BookingServiceTest {
     private Booking stored(BookingStatus status) {
         Booking booking = new Booking(UUID.randomUUID(), attendeeId, showId, SHOW_STARTS,
                 List.of(new BookingItem(seat1, "A1", new Money(4_000, "KZT"))), new Money(4_000, "KZT"),
-                status, null, NOW, NOW);
+                status, null, false, NOW, NOW);
         when(store.findById(booking.getId())).thenReturn(Optional.of(booking));
         return booking;
     }

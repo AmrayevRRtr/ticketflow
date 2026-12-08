@@ -44,14 +44,16 @@ public class BookingService {
     private final CatalogGateway catalog;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final BookingProperties properties;
     private final Counter bookingsCreated;
 
     public BookingService(BookingStore store, CatalogGateway catalog, ApplicationEventPublisher events, Clock clock,
-                          MeterRegistry meterRegistry) {
+                          BookingProperties properties, MeterRegistry meterRegistry) {
         this.store = store;
         this.catalog = catalog;
         this.events = events;
         this.clock = clock;
+        this.properties = properties;
         this.bookingsCreated = Counter.builder("bookings.created")
                 .description("Bookings created (status PENDING)")
                 .register(meterRegistry);
@@ -100,14 +102,17 @@ public class BookingService {
                 to == null ? SEARCH_END : to, pageable);
     }
 
-    /** The owner (or ADMIN) cancels a CONFIRMED booking before the show; catalog then releases the seats. */
+    /**
+     * The owner (or ADMIN) cancels a CONFIRMED booking before the show. Catalog always releases the
+     * seats; payment refunds only if the booking says refundEligible (show at least the refund window away).
+     */
     @Audited("BOOKING_CANCELLED")
     @Transactional
     public Booking cancel(UUID id, CurrentUser actor) {
         Booking booking = visibleTo(actor, load(id));
         Instant now = clock.instant();
         try {
-            booking.cancelByUser(now);
+            booking.cancelByUser(now, properties.refundWindow());
         } catch (BookingRuleException exception) {
             throw new ConflictException(exception.getMessage());
         }

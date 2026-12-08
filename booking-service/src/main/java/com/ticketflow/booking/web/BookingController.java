@@ -106,8 +106,9 @@ public class BookingController {
 
     @PostMapping("/{id}/cancel")
     @PreAuthorize(ANY_ROLE)
-    @Operation(summary = "Cancel a CONFIRMED booking before the show starts (owner or ADMIN)")
-    @ApiResponse(responseCode = "200", description = "The cancelled booking")
+    @Operation(summary = "Cancel a CONFIRMED booking before the show starts (owner or ADMIN). The seats are "
+            + "released; refundEligible is true when the show starts in at least booking.refund-window-hours")
+    @ApiResponse(responseCode = "200", description = "The cancelled booking with refundEligible")
     @ApiResponse(responseCode = "403", description = "Booking of another user")
     @ApiResponse(responseCode = "404", description = "Unknown booking")
     @ApiResponse(responseCode = "409", description = "Not CONFIRMED or the show has started")

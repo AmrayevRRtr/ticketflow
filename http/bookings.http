@@ -57,9 +57,17 @@ Authorization: Bearer {{organiserToken}}
 GET {{baseUrl}}/api/v1/bookings?status=PENDING&showId={{showId}}&page=0&size=20
 Authorization: Bearer {{attendeeToken}}
 
-### Cancel while PENDING (409: only CONFIRMED can be cancelled)
+### Cancel while PENDING (409: only CONFIRMED can be cancelled while the saga runs)
 POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
 Authorization: Bearer {{attendeeToken}}
+
+### Wait until the booking is CONFIRMED (payment with tok_ok), then cancel it.
+# 200 with refundEligible = true when the show starts in at least REFUND_WINDOW_HOURS (default 24) hours,
+# otherwise refundEligible = false (seats are still released, the payment stays SUCCEEDED).
+POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{attendeeToken}}
+
+> {% client.test("cancel answers refundEligible", function () { client.assert(response.body.refundEligible !== undefined); }); %}
 
 ### Seven seats (400 validation error)
 POST {{baseUrl}}/api/v1/bookings

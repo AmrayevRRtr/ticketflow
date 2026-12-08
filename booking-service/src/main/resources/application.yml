@@ -13,6 +13,10 @@ spring:
   flyway:
     enabled: true
 
+booking:
+  # Contract v1.5: a user cancellation is refunded only if the show starts in at least this many hours.
+  refund-window-hours: ${REFUND_WINDOW_HOURS:24}
+
 management:
   endpoints:
     web:

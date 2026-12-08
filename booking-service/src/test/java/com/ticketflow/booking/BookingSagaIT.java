@@ -112,6 +112,29 @@ class BookingSagaIT {
                 .isEqualTo("PAYMENT_FAILED");
         JsonNode cancelled = awaitEvent(bookingId, "BookingCancelled");
         assertThat(cancelled.get("reason").asText()).isEqualTo("PAYMENT_FAILED");
+        assertThat(cancelled.get("refundEligible").asBoolean()).isFalse();
+    }
+
+    @Test
+    void theOwnerCancelsAConfirmedBookingWithARefundBecauseTheShowIsFarAway() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID bookingId = createBooking(owner);
+        publish(new PaymentSucceeded(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(), 10_000, "KZT"));
+        awaitStatus(bookingId, "CONFIRMED");
+
+        // The stub catalog places every show 30 days ahead, beyond the default 24 h window.
+        ResponseEntity<String> response = http.exchange("/api/v1/bookings/" + bookingId + "/cancel", HttpMethod.POST,
+                new HttpEntity<>(headers(owner)), String.class);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        JsonNode body = json.readTree(response.getBody());
+        assertThat(body.get("status").asText()).isEqualTo("CANCELLED");
+        assertThat(body.get("refundEligible").asBoolean()).isTrue();
+        assertThat(database.queryForObject("select refund_eligible from bookings where id = ?", Boolean.class,
+                bookingId)).isTrue();
+        JsonNode cancelled = awaitEvent(bookingId, "BookingCancelled");
+        assertThat(cancelled.get("reason").asText()).isEqualTo("USER_REQUEST");
+        assertThat(cancelled.get("refundEligible").asBoolean()).isTrue();
     }
 
     @Test
@@ -129,14 +152,22 @@ class BookingSagaIT {
     }
 
     private UUID createBooking() throws Exception {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(new JwtSecurity.Issuer(new JwtProperties(JWT_SECRET, JWT_ISSUER, 15))
-                .issue(UUID.randomUUID(), "user@example.test", List.of("ATTENDEE"), Instant.now()));
+        return createBooking(UUID.randomUUID());
+    }
+
+    private UUID createBooking(UUID owner) throws Exception {
         ResponseEntity<String> created = http.exchange("/api/v1/bookings", HttpMethod.POST, new HttpEntity<>(Map.of(
                 "showId", UUID.randomUUID(), "seatIds", List.of(UUID.randomUUID(), UUID.randomUUID()),
-                "paymentToken", "tok_ok"), headers), String.class);
+                "paymentToken", "tok_ok"), headers(owner)), String.class);
         assertThat(created.getStatusCode().value()).isEqualTo(201);
         return UUID.fromString(json.readTree(created.getBody()).get("id").asText());
+    }
+
+    private static HttpHeaders headers(UUID user) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(new JwtSecurity.Issuer(new JwtProperties(JWT_SECRET, JWT_ISSUER, 15))
+                .issue(user, "user@example.test", List.of("ATTENDEE"), Instant.now()));
+        return headers;
     }
 
     private RecordMetadata publish(TicketFlowEvent event) throws Exception {
