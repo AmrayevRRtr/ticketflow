@@ -109,12 +109,19 @@ public class PaymentService {
     }
 
     /**
-     * Refund triggered by BookingCancelled. Only a SUCCEEDED payment is refunded; anything else
-     * (no payment, FAILED, already REFUNDED) is ignored, so a repeated event changes nothing.
+     * Refund triggered by BookingCancelled (contract v1.5). booking-service decides refundEligible:
+     * true only when the show starts in at least REFUND_WINDOW_HOURS. The whole payment is refunded
+     * only when the cancel is eligible and the payment is SUCCEEDED; everything else is ignored and
+     * logged, so a repeated event refunds once. Not @Audited: the person's action is the booking
+     * cancel, audited by booking-service with the same correlation id; this is its automatic effect.
      */
-    @Audited("PAYMENT_REFUNDED")
     @Transactional
-    public Optional<Payment> refundCancelledBooking(UUID bookingId, String reason) {
+    public Optional<Payment> refundCancelledBooking(UUID bookingId, String reason, boolean refundEligible) {
+        if (!refundEligible) {
+            LOGGER.info("Booking {} cancelled ({}) without refund: not eligible, payment stays as it is",
+                    bookingId, reason);
+            return Optional.empty();
+        }
         Optional<Payment> found = store.findByBookingId(bookingId);
         if (found.isEmpty() || found.get().getStatus() != PaymentStatus.SUCCEEDED) {
             LOGGER.info("Booking {} cancelled; no succeeded payment to refund ({})", bookingId,
