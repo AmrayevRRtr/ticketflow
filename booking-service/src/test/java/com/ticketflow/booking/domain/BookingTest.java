@@ -58,6 +58,12 @@ class BookingTest {
     }
 
     @Test
+    void aShowThatHasStartedCannotBeBooked() {
+        assertThatThrownBy(() -> Booking.create(user, show, NOW, items(1), NOW))
+                .isInstanceOf(BookingRuleException.class).hasMessageContaining("started");
+    }
+
+    @Test
     void pendingCanBeConfirmedRejectedOrCancelledAfterAFailedPayment() {
         Booking confirmed = pending();
         confirmed.confirm(NOW.plusSeconds(5));

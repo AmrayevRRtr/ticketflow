@@ -40,8 +40,14 @@ public class Booking {
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
     }
 
-    /** A new PENDING booking: 1 to 6 seats, no seat twice, one currency; the total is the sum of the prices. */
+    /**
+     * A new PENDING booking: 1 to 6 seats, no seat twice, one currency, a show that has not started.
+     * The total is the sum of the seat prices.
+     */
     public static Booking create(UUID userId, UUID showId, Instant showStartsAt, List<BookingItem> items, Instant now) {
+        if (!now.isBefore(showStartsAt)) {
+            throw new BookingRuleException("The show has already started");
+        }
         if (items.isEmpty() || items.size() > MAX_SEATS) {
             throw new BookingRuleException("A booking has 1 to " + MAX_SEATS + " seats");
         }
