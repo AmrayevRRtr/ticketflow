@@ -109,14 +109,22 @@ class PaymentEventListenerTest {
     }
 
     @Test
-    void bookingCancelledAsksForARefundAndOtherBookingEventsAreIgnored() {
-        UUID bookingId = UUID.randomUUID();
-        listener().onBookingEvent(new BookingCancelled(UUID.randomUUID(), NOW, bookingId, UUID.randomUUID(),
-                UUID.randomUUID(), List.of(), BookingCancelled.Reason.USER_REQUEST, true));
-        verify(payments).refundCancelledBooking(bookingId, "Booking cancelled: USER_REQUEST");
+    void bookingCancelledPassesTheRefundDecisionAndOtherBookingEventsAreIgnored() {
+        UUID eligible = UUID.randomUUID();
+        UUID late = UUID.randomUUID();
+        listener().onBookingEvent(cancelled(eligible, BookingCancelled.Reason.USER_REQUEST, true));
+        listener().onBookingEvent(cancelled(late, BookingCancelled.Reason.USER_REQUEST, false));
+
+        verify(payments).refundCancelledBooking(eligible, "Booking cancelled: USER_REQUEST", true);
+        verify(payments).refundCancelledBooking(late, "Booking cancelled: USER_REQUEST", false);
 
         listener().onBookingEvent(new BookingConfirmed(UUID.randomUUID(), NOW, UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), List.of()));
         verify(payments, never()).charge(any());
+    }
+
+    private static BookingCancelled cancelled(UUID bookingId, BookingCancelled.Reason reason, boolean refundEligible) {
+        return new BookingCancelled(UUID.randomUUID(), NOW, bookingId, UUID.randomUUID(), UUID.randomUUID(),
+                List.of(), reason, refundEligible);
     }
 }
