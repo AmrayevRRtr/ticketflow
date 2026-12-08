@@ -1,5 +1,6 @@
 package com.ticketflow.booking.domain;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
@@ -23,11 +24,13 @@ public class Booking {
     private final Instant createdAt;
     private BookingStatus status;
     private CancelReason cancelReason;
+    private boolean refundEligible;
     private Instant updatedAt;
 
     /** Rebuilds a stored booking; new bookings use {@link #create}. */
     public Booking(UUID id, UUID userId, UUID showId, Instant showStartsAt, List<BookingItem> items, Money total,
-                   BookingStatus status, CancelReason cancelReason, Instant createdAt, Instant updatedAt) {
+                   BookingStatus status, CancelReason cancelReason, boolean refundEligible, Instant createdAt,
+                   Instant updatedAt) {
         this.id = Objects.requireNonNull(id, "id");
         this.userId = Objects.requireNonNull(userId, "userId");
         this.showId = Objects.requireNonNull(showId, "showId");
@@ -36,6 +39,7 @@ public class Booking {
         this.total = Objects.requireNonNull(total, "total");
         this.status = Objects.requireNonNull(status, "status");
         this.cancelReason = cancelReason;
+        this.refundEligible = refundEligible;
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
     }
@@ -65,7 +69,7 @@ public class Booking {
             total = total.plus(item.price());
         }
         return new Booking(UUID.randomUUID(), userId, showId, showStartsAt, items, total,
-                BookingStatus.PENDING, null, now, now);
+                BookingStatus.PENDING, null, false, now, now);
     }
 
     /** Payment succeeded: PENDING -> CONFIRMED. */
@@ -78,14 +82,22 @@ public class Booking {
         moveTo(BookingStatus.REJECTED, now);
     }
 
-    /** Payment failed (compensation): PENDING -> CANCELLED with reason PAYMENT_FAILED. */
+    /** Payment failed (compensation): PENDING -> CANCELLED with reason PAYMENT_FAILED. Nothing was paid, so no refund. */
     public void cancelAfterPaymentFailure(Instant now) {
         moveTo(BookingStatus.CANCELLED, now);
         cancelReason = CancelReason.PAYMENT_FAILED;
+        refundEligible = false;
     }
 
-    /** The user cancels: only a CONFIRMED booking and only before the show starts. */
-    public void cancelByUser(Instant now) {
+    /**
+     * The owner (or ADMIN) cancels: only a CONFIRMED booking and only before the show starts.
+     * The seats are always released; the money is refunded only if the show starts in at least
+     * refundWindow from now (exactly the window still counts). Returns that refund decision.
+     */
+    public boolean cancelByUser(Instant now, Duration refundWindow) {
+        if (refundWindow.isNegative()) {
+            throw new IllegalArgumentException("The refund window cannot be negative");
+        }
         if (status != BookingStatus.CONFIRMED) {
             throw new BookingRuleException("Only a CONFIRMED booking can be cancelled, this one is " + status);
         }
@@ -94,6 +106,8 @@ public class Booking {
         }
         moveTo(BookingStatus.CANCELLED, now);
         cancelReason = CancelReason.USER_REQUEST;
+        refundEligible = !showStartsAt.isBefore(now.plus(refundWindow));
+        return refundEligible;
     }
 
     public boolean isOwnedBy(UUID user) {
@@ -142,6 +156,11 @@ public class Booking {
 
     public CancelReason getCancelReason() {
         return cancelReason;
+    }
+
+    /** True only for a user cancellation early enough for a refund; false in every other case. */
+    public boolean isRefundEligible() {
+        return refundEligible;
     }
 
     public Instant getCreatedAt() {

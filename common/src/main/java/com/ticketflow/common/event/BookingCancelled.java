@@ -5,7 +5,11 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/** The booking is CANCELLED; catalog-service releases the seats, payment-service refunds on USER_REQUEST. */
+/**
+ * The booking is CANCELLED; catalog-service releases the seats. payment-service refunds the whole
+ * payment only when refundEligible is true (decided by booking-service, contract v1.5); a
+ * PAYMENT_FAILED cancellation always has refundEligible false.
+ */
 public record BookingCancelled(
         UUID messageId,
         Instant occurredAt,
@@ -13,7 +17,8 @@ public record BookingCancelled(
         UUID userId,
         UUID showId,
         List<UUID> seatIds,
-        Reason reason) implements BookingEvent {
+        Reason reason,
+        boolean refundEligible) implements BookingEvent {
 
     public enum Reason { USER_REQUEST, PAYMENT_FAILED }
 

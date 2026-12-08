@@ -112,7 +112,7 @@ class PaymentIT {
         awaitStatus(bookingId, "SUCCEEDED");
 
         publisher.publish(new BookingCancelled(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(),
-                UUID.randomUUID(), List.of(), BookingCancelled.Reason.USER_REQUEST)).get();
+                UUID.randomUUID(), List.of(), BookingCancelled.Reason.USER_REQUEST, true)).get();
         awaitStatus(bookingId, "REFUNDED");
     }
 

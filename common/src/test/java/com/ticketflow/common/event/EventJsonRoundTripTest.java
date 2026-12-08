@@ -29,7 +29,7 @@ class EventJsonRoundTripTest {
                 new BookingCreated(UUID.randomUUID(), AT, BOOKING, USER, SHOW, SEATS, 12_000, "KZT", "tok_ok"),
                 new BookingConfirmed(UUID.randomUUID(), AT, BOOKING, USER, SHOW, SEATS),
                 new BookingCancelled(UUID.randomUUID(), AT, BOOKING, USER, SHOW, SEATS,
-                        BookingCancelled.Reason.PAYMENT_FAILED),
+                        BookingCancelled.Reason.USER_REQUEST, true),
                 new SeatsHeld(UUID.randomUUID(), AT, BOOKING, USER, SHOW, SEATS, 12_000, "KZT", "tok_ok"),
                 new SeatsHoldRejected(UUID.randomUUID(), AT, BOOKING, SHOW, SEATS,
                         SeatsHoldRejected.Reason.SEAT_UNAVAILABLE),

@@ -33,8 +33,9 @@ public final class BookingDtos {
         }
     }
 
+    /** refundEligible is true only after a user cancellation early enough for a refund (contract v1.5). */
     public record BookingResponse(UUID id, UUID userId, UUID showId, BookingStatus status, CancelReason cancelReason,
-                                  long totalMinor, String currency, int seatCount, Instant showStartsAt,
+                                  boolean refundEligible, long totalMinor, String currency, int seatCount, Instant showStartsAt,
                                   Instant createdAt, Instant updatedAt) {
     }
 

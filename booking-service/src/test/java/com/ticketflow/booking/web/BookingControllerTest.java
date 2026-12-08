@@ -107,6 +107,20 @@ class BookingControllerTest {
     }
 
     @Test
+    void cancelReturnsRefundEligible() throws Exception {
+        Booking booking = booking();
+        booking.confirm(Instant.now());
+        booking.cancelByUser(Instant.now(), java.time.Duration.ofMinutes(10));
+        when(bookings.cancel(eq(booking.getId()), any())).thenReturn(booking);
+
+        mvc.perform(post(BOOKINGS + "/" + booking.getId() + "/cancel").with(as("ATTENDEE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelReason").value("USER_REQUEST"))
+                .andExpect(jsonPath("$.refundEligible").value(true));
+    }
+
+    @Test
     void aBusinessConflictIs409() throws Exception {
         when(bookings.cancel(any(), any())).thenThrow(new ConflictException("Only a CONFIRMED booking can be cancelled"));
 
@@ -135,7 +149,7 @@ class BookingControllerTest {
     private Booking booking() {
         return new Booking(UUID.randomUUID(), userId, UUID.randomUUID(), Instant.now().plusSeconds(3600),
                 List.of(new BookingItem(UUID.randomUUID(), "A1", new Money(5_000, "KZT"))), new Money(5_000, "KZT"),
-                BookingStatus.PENDING, null, Instant.now(), Instant.now());
+                BookingStatus.PENDING, null, false, Instant.now(), Instant.now());
     }
 
     private static String validBody() {

@@ -35,6 +35,8 @@ public class BookingEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "cancel_reason")
     private CancelReason cancelReason;
+    @Column(name = "refund_eligible", nullable = false)
+    private boolean refundEligible;
     @Column(name = "total_minor", nullable = false, updatable = false)
     private long totalMinor;
     @Column(nullable = false, updatable = false)
@@ -98,6 +100,14 @@ public class BookingEntity {
 
     public void setCancelReason(CancelReason cancelReason) {
         this.cancelReason = cancelReason;
+    }
+
+    public boolean isRefundEligible() {
+        return refundEligible;
+    }
+
+    public void setRefundEligible(boolean refundEligible) {
+        this.refundEligible = refundEligible;
     }
 
     public long getTotalMinor() {

@@ -36,7 +36,7 @@ interface BookingEntityMapper {
     @Mapping(target = "price", expression = "java(new Money(entity.getPriceMinor(), entity.getCurrency()))")
     BookingItem toDomain(BookingItemEntity entity);
 
-    /** Copies the fields that can change after creation (status, reason, updatedAt) to a loaded entity. */
+    /** Copies the fields that can change after creation (status, reason, refundEligible, updatedAt) to a loaded entity. */
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "userId", ignore = true)
     @Mapping(target = "showId", ignore = true)
