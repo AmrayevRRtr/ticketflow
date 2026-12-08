@@ -25,3 +25,22 @@ void on(BookingEvent event) {
 ```
 
 - **Rules.** Make handlers idempotent (an event may arrive twice); throw to trigger a retry, do not catch and swallow. Watch a topic: `docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic booking.events --from-beginning --property print.key=true --property print.headers=true`.
+
+## Dead-letter demo
+
+booking-service consumes `payment.events`. Send it one malformed record (key `demo-malformed`, broken JSON):
+
+```bash
+echo 'demo-malformed:{"eventType":"PaymentSucceeded", broken' | docker compose exec -T kafka \
+  /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic payment.events \
+  --property parse.key=true --property key.separator=:
+```
+
+`ErrorHandlingDeserializer` cannot read it, so it is not retried and goes straight to `payment.events.DLT`, unchanged, with the reason in headers (`kafka_dlt-exception-fqcn` = `DeserializationException`, `kafka_dlt-original-topic`, offset and partition):
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
+  --topic payment.events.DLT --from-beginning --property print.key=true --property print.headers=true
+```
+
+A well-formed event whose handler keeps failing (for example `PaymentSucceeded` for an unknown bookingId) is tried 4 times (first attempt + 3 retries, 1 s apart) and then lands in the same DLT. Both cases are proved by `BookingSagaIT`. The rest of the partition keeps flowing: one bad record never blocks the saga.
