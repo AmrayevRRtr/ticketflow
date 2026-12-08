@@ -168,4 +168,26 @@ class PaymentServiceTest {
 
         assertThatThrownBy(() -> service.refund(payment.getId(), "again")).isInstanceOf(ConflictException.class);
     }
+
+    @Test
+    void cancelledBookingRefundsASucceededPayment() {
+        Payment payment = succeeded();
+        when(store.findByBookingId(payment.getBookingId())).thenReturn(Optional.of(payment));
+
+        assertThat(service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST"))
+                .hasValueSatisfying(refunded -> assertThat(refunded.getStatus()).isEqualTo(PaymentStatus.REFUNDED));
+        verify(store).update(payment);
+        assertThat(processed("refunded")).isEqualTo(1);
+    }
+
+    @Test
+    void cancelledBookingWithoutASucceededPaymentIsIgnored() {
+        Payment failed = Payment.create(UUID.randomUUID(), OWNER, new Money(10_000, "KZT"), NOW);
+        failed.recordAttempt(false, FailureReason.CARD_DECLINED, NOW);
+        when(store.findByBookingId(failed.getBookingId())).thenReturn(Optional.of(failed));
+
+        assertThat(service.refundCancelledBooking(failed.getBookingId(), "Booking cancelled: PAYMENT_FAILED")).isEmpty();
+        assertThat(service.refundCancelledBooking(UUID.randomUUID(), "Booking cancelled: USER_REQUEST")).isEmpty();
+        verify(store, never()).update(any());
+    }
 }

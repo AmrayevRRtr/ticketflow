@@ -3,6 +3,10 @@ package com.ticketflow.payment;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.ticketflow.common.event.BookingCancelled;
+import com.ticketflow.common.event.SeatsHeld;
+import com.ticketflow.common.event.Topics;
+import com.ticketflow.common.kafka.EventPublisher;
 import com.ticketflow.common.security.JwtProperties;
 import com.ticketflow.common.security.JwtSecurity;
 import com.ticketflow.payment.application.ChargeCommand;
@@ -48,7 +52,8 @@ import org.testcontainers.kafka.KafkaContainer;
         "ticketflow.security.jwt.secret=" + PaymentIT.JWT_SECRET,
         "ticketflow.security.jwt.issuer=" + PaymentIT.JWT_ISSUER,
         "ticketflow.security.jwt.ttl-minutes=15",
-        "spring.jpa.properties.hibernate.generate_statistics=true"
+        "spring.jpa.properties.hibernate.generate_statistics=true",
+        "ticketflow.kafka.retry-interval=200ms"
 })
 @Testcontainers
 @AutoConfigureObservability(tracing = false)
@@ -75,15 +80,17 @@ class PaymentIT {
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final PaymentService payments;
     private final EntityManagerFactory entityManagerFactory;
+    private final EventPublisher publisher;
 
     @Autowired
     PaymentIT(TestRestTemplate http, JdbcTemplate database, KafkaTemplate<String, String> kafkaTemplate,
-              PaymentService payments, EntityManagerFactory entityManagerFactory) {
+              PaymentService payments, EntityManagerFactory entityManagerFactory, EventPublisher publisher) {
         this.http = http;
         this.database = database;
         this.kafkaTemplate = kafkaTemplate;
         this.payments = payments;
         this.entityManagerFactory = entityManagerFactory;
+        this.publisher = publisher;
     }
 
     @Test
@@ -96,23 +103,59 @@ class PaymentIT {
     }
 
     @Test
-    void kafkaRoundTripWorks() throws Exception {
-        String topic = "it-" + UUID.randomUUID();
-        kafkaTemplate.send(topic, "key", "hello").get();
+    void seatsHeldWithTokOkPublishesPaymentSucceededAndCancellationRefunds() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        publisher.publish(seatsHeld(bookingId, "tok_ok")).get();
 
-        Map<String, Object> config = Map.of(
-                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
-                ConsumerConfig.GROUP_ID_CONFIG, "it",
-                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
-        try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
-            consumer.subscribe(List.of(topic));
-            List<ConsumerRecord<String, String>> records = new ArrayList<>();
-            long deadline = System.currentTimeMillis() + 15_000;
-            while (records.isEmpty() && System.currentTimeMillis() < deadline) {
-                consumer.poll(Duration.ofMillis(500)).forEach(records::add);
-            }
-            assertThat(records).extracting(ConsumerRecord::value).containsExactly("hello");
-        }
+        assertThat(single(eventsFor(Topics.PAYMENT_EVENTS, bookingId, 1)))
+                .contains("\"eventType\":\"PaymentSucceeded\"", "\"totalMinor\":40000");
+        awaitStatus(bookingId, "SUCCEEDED");
+
+        publisher.publish(new BookingCancelled(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(),
+                UUID.randomUUID(), List.of(), BookingCancelled.Reason.USER_REQUEST)).get();
+        awaitStatus(bookingId, "REFUNDED");
+    }
+
+    @Test
+    void tokDeclinedFailsAfterOneAttempt() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        publisher.publish(seatsHeld(bookingId, "tok_declined")).get();
+
+        assertThat(single(eventsFor(Topics.PAYMENT_EVENTS, bookingId, 1)))
+                .contains("\"eventType\":\"PaymentFailed\"", "\"reason\":\"CARD_DECLINED\"");
+        awaitStatus(bookingId, "FAILED");
+        assertThat(attemptCount(bookingId)).isEqualTo(1);
+    }
+
+    @Test
+    void tokFlakyIsRetriedAndSucceedsOnTheThirdAttempt() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        publisher.publish(seatsHeld(bookingId, "tok_flaky")).get();
+
+        assertThat(single(eventsFor(Topics.PAYMENT_EVENTS, bookingId, 1))).contains("PaymentSucceeded");
+        assertThat(attemptCount(bookingId)).isEqualTo(3);
+    }
+
+    @Test
+    void aDuplicatedSeatsHeldCreatesOnePaymentAndRepublishesTheSameMessageId() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        SeatsHeld event = seatsHeld(bookingId, "tok_ok");
+        publisher.publish(event).get();
+        publisher.publish(event).get();
+
+        List<String> results = eventsFor(Topics.PAYMENT_EVENTS, bookingId, 2);
+        assertThat(results).hasSize(2);
+        assertThat(messageId(results.get(0))).isEqualTo(messageId(results.get(1)));
+        assertThat(database.queryForObject("select count(*) from payments where booking_id = ?", Long.class, bookingId))
+                .isEqualTo(1L);
+    }
+
+    @Test
+    void malformedJsonGoesStraightToTheDeadLetterTopic() throws Exception {
+        UUID key = UUID.randomUUID();
+        kafkaTemplate.send(Topics.INVENTORY_EVENTS, key.toString(), "{not json").get();
+
+        assertThat(single(eventsFor(Topics.INVENTORY_EVENTS_DLT, key, 1))).isEqualTo("{not json");
     }
 
     @Test
@@ -197,6 +240,64 @@ class PaymentIT {
 
         JsonNode stats = send(HttpMethod.GET, PAYMENTS + "/stats", testToken(owner, "ADMIN"), null, 200);
         assertThat(stats.findValuesAsText("status")).contains("SUCCEEDED", "FAILED");
+    }
+
+    private static SeatsHeld seatsHeld(UUID bookingId, String token) {
+        return new SeatsHeld(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(), UUID.randomUUID(),
+                List.of(UUID.randomUUID()), 40_000, "KZT", token);
+    }
+
+    /** Reads a topic from the beginning until it has the expected number of records with this key (or 30 s pass). */
+    private List<String> eventsFor(String topic, UUID key, int expected) {
+        Map<String, Object> config = Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "it-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        List<String> values = new ArrayList<>();
+        try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of(topic));
+            long deadline = System.currentTimeMillis() + 30_000;
+            while (values.size() < expected && System.currentTimeMillis() < deadline) {
+                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                    if (key.toString().equals(record.key())) {
+                        values.add(record.value());
+                    }
+                }
+            }
+        }
+        return values;
+    }
+
+    private static String single(List<String> values) {
+        assertThat(values).hasSize(1);
+        return values.get(0);
+    }
+
+    private static String messageId(String json) {
+        return json.replaceAll(".*\"messageId\":\"([^\"]+)\".*", "$1");
+    }
+
+    /** Polls the database instead of sleeping; fails after 30 s. */
+    private void awaitStatus(UUID bookingId, String expected) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 30_000;
+        String status = null;
+        while (System.currentTimeMillis() < deadline) {
+            List<String> rows = database.queryForList("select status from payments where booking_id = ?",
+                    String.class, bookingId);
+            status = rows.isEmpty() ? null : rows.get(0);
+            if (expected.equals(status)) {
+                return;
+            }
+            Thread.sleep(200);
+        }
+        assertThat(status).as("payment status of booking %s", bookingId).isEqualTo(expected);
+    }
+
+    private long attemptCount(UUID bookingId) {
+        return database.queryForObject("""
+                select count(*) from payment_attempts a join payments p on p.id = a.payment_id
+                where p.booking_id = ?
+                """, Long.class, bookingId);
     }
 
     private Payment charge(UUID owner, String token) {
