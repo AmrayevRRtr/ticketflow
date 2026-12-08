@@ -1,0 +1,73 @@
+# Booking endpoints through the gateway (walking skeleton, phase 1).
+# The catalog quote is still a stub, so any showId and seatIds work: every show is PUBLISHED and
+# every seat AVAILABLE at 5 000 KZT. Watch the event with the console consumer from docs/kafka.md.
+@baseUrl = http://localhost:8080
+@showId = 11111111-1111-1111-1111-111111111111
+
+### Log in as the seeded attendee
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"attendee@ticketflow.test","password":"LocalDemo123!"}
+
+> {% client.global.set("attendeeToken", response.body.accessToken); %}
+
+### Log in as the seeded organiser (not the owner of the booking)
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"organiser@ticketflow.test","password":"LocalDemo123!"}
+
+> {% client.global.set("organiserToken", response.body.accessToken); %}
+
+### Log in as the seeded admin
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{"email":"admin@ticketflow.test","password":"LocalDemo123!"}
+
+> {% client.global.set("adminToken", response.body.accessToken); %}
+
+### Book two seats (201 + Location, status PENDING; BookingCreated goes to booking.events)
+POST {{baseUrl}}/api/v1/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+X-Correlation-Id: demo-booking-1
+
+{"showId":"{{showId}}","seatIds":["22222222-2222-2222-2222-222222222201","22222222-2222-2222-2222-222222222202"],"paymentToken":"tok_ok"}
+
+> {%
+    client.test("booking created", function () { client.assert(response.status === 201); });
+    client.global.set("bookingId", response.body.id);
+%}
+
+### Get the booking (owner)
+GET {{baseUrl}}/api/v1/bookings/{{bookingId}}
+Authorization: Bearer {{attendeeToken}}
+
+### The seats of the booking
+GET {{baseUrl}}/api/v1/bookings/{{bookingId}}/items
+Authorization: Bearer {{attendeeToken}}
+
+### Someone else's booking (403)
+GET {{baseUrl}}/api/v1/bookings/{{bookingId}}
+Authorization: Bearer {{organiserToken}}
+
+### My bookings, newest first (summaries without items)
+GET {{baseUrl}}/api/v1/bookings?status=PENDING&showId={{showId}}&page=0&size=20
+Authorization: Bearer {{attendeeToken}}
+
+### Cancel while PENDING (409: only CONFIRMED can be cancelled)
+POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{attendeeToken}}
+
+### Seven seats (400 validation error)
+POST {{baseUrl}}/api/v1/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{"showId":"{{showId}}","seatIds":["22222222-2222-2222-2222-222222222201","22222222-2222-2222-2222-222222222202","22222222-2222-2222-2222-222222222203","22222222-2222-2222-2222-222222222204","22222222-2222-2222-2222-222222222205","22222222-2222-2222-2222-222222222206","22222222-2222-2222-2222-222222222207"],"paymentToken":"tok_ok"}
+
+### Counts per status (ADMIN)
+GET {{baseUrl}}/api/v1/bookings/stats
+Authorization: Bearer {{adminToken}}
