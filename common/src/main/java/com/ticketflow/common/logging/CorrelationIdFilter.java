@@ -10,6 +10,8 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -17,8 +19,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * Reads X-Correlation-Id (or creates one), stores it in the MDC for every log line of the request
  * and returns it in the response header. The request is wrapped so later code, such as the
  * security error handler and ProblemDetailAdvice, sees the same id even when the client sent none.
+ * One INFO line per finished request (actuator calls excluded) lets you follow a request across services.
  */
 public class CorrelationIdFilter extends OncePerRequestFilter {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(CorrelationIdFilter.class);
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -29,6 +34,9 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         try {
             chain.doFilter(new CorrelatedRequest(request, correlationId), response);
         } finally {
+            if (!request.getRequestURI().startsWith("/actuator")) {
+                LOGGER.info("{} {} -> {}", request.getMethod(), request.getRequestURI(), response.getStatus());
+            }
             MDC.remove(CorrelationId.MDC_KEY);
         }
     }
