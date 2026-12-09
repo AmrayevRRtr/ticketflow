@@ -8,6 +8,7 @@ import com.ticketflow.booking.domain.BookingSummary;
 import com.ticketflow.booking.domain.Money;
 import com.ticketflow.booking.domain.StatusCount;
 import com.ticketflow.booking.persistence.BookingStore;
+import com.ticketflow.booking.persistence.OutboxStore;
 import com.ticketflow.common.error.ConflictException;
 import com.ticketflow.common.error.ForbiddenException;
 import com.ticketflow.common.error.NotFoundException;
@@ -27,7 +28,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -45,17 +45,17 @@ public class BookingService {
 
     private final BookingStore store;
     private final CatalogGateway catalog;
-    private final ApplicationEventPublisher events;
+    private final OutboxStore outbox;
     private final Clock clock;
     private final BookingProperties properties;
     private final IdempotentHandler idempotency;
     private final Counter bookingsCreated;
 
-    public BookingService(BookingStore store, CatalogGateway catalog, ApplicationEventPublisher events, Clock clock,
+    public BookingService(BookingStore store, CatalogGateway catalog, OutboxStore outbox, Clock clock,
                           BookingProperties properties, IdempotentHandler idempotency, MeterRegistry meterRegistry) {
         this.store = store;
         this.catalog = catalog;
-        this.events = events;
+        this.outbox = outbox;
         this.clock = clock;
         this.properties = properties;
         this.idempotency = idempotency;
@@ -65,8 +65,8 @@ public class BookingService {
     }
 
     /**
-     * Asks catalog for a quote, stores a PENDING booking and raises BookingCreated, which is sent
-     * to Kafka after the commit. 409 if the show is not PUBLISHED or a seat is not AVAILABLE.
+     * Asks catalog for a quote, stores a PENDING booking and writes BookingCreated to the outbox in
+     * the same transaction (OutboxRelay sends it to Kafka). 409 if the show is not PUBLISHED or a seat is not AVAILABLE.
      */
     @Transactional
     public Booking create(CreateBookingCommand command, CurrentUser actor) {
@@ -83,7 +83,7 @@ public class BookingService {
             throw new ConflictException(exception.getMessage());
         }
         store.insert(booking);
-        events.publishEvent(BookingEvents.created(booking, command.paymentToken(), now));
+        outbox.add(BookingEvents.created(booking, command.paymentToken(), now));
         bookingsCreated.increment();
         return booking;
     }
@@ -122,7 +122,7 @@ public class BookingService {
             throw new ConflictException(exception.getMessage());
         }
         store.update(booking);
-        events.publishEvent(BookingEvents.cancelled(booking, now));
+        outbox.add(BookingEvents.cancelled(booking, now));
         return booking;
     }
 
@@ -140,7 +140,7 @@ public class BookingService {
         Instant now = clock.instant();
         booking.confirm(now);
         store.update(booking);
-        events.publishEvent(BookingEvents.confirmed(booking, now));
+        outbox.add(BookingEvents.confirmed(booking, now));
     }
 
     /** PaymentFailed (compensation): PENDING -> CANCELLED (PAYMENT_FAILED) and BookingCancelled (catalog releases). */
@@ -157,7 +157,7 @@ public class BookingService {
         Instant now = clock.instant();
         booking.cancelAfterPaymentFailure(now);
         store.update(booking);
-        events.publishEvent(BookingEvents.cancelled(booking, now));
+        outbox.add(BookingEvents.cancelled(booking, now));
     }
 
     /** SeatsHoldRejected: PENDING -> REJECTED. Nothing was held or charged, so no event is needed. */

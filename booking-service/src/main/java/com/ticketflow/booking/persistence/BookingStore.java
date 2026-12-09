@@ -12,7 +12,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Repository;
 
-/** The only public entry of the persistence package: it takes and returns domain objects, never entities. */
+/** Public entry to the bookings tables: it takes and returns domain objects, never entities. */
 @Repository
 public class BookingStore {
 
