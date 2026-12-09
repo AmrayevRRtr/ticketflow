@@ -1,12 +1,15 @@
 package com.ticketflow.catalog.persistence;
 
 import com.ticketflow.catalog.application.CatalogStore;
+import com.ticketflow.catalog.application.SeatHoldService.HoldResponse;
+import com.ticketflow.catalog.application.SeatHoldService.Outcome;
 import com.ticketflow.catalog.domain.Seat;
 import com.ticketflow.catalog.domain.SeatStatus;
 import com.ticketflow.catalog.domain.Show;
 import com.ticketflow.catalog.domain.ShowStatus;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.Predicate;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -20,6 +23,7 @@ import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -29,12 +33,15 @@ class JpaCatalogStore implements CatalogStore {
     private final SeatRepository seats;
     private final CatalogEntityMapper mapper;
     private final EntityManager entityManager;
+    private final JdbcTemplate jdbc;
 
-    JpaCatalogStore(ShowRepository shows, SeatRepository seats, CatalogEntityMapper mapper, EntityManager entityManager) {
+    JpaCatalogStore(ShowRepository shows, SeatRepository seats, CatalogEntityMapper mapper,
+                    EntityManager entityManager, JdbcTemplate jdbc) {
         this.shows = shows;
         this.seats = seats;
         this.mapper = mapper;
         this.entityManager = entityManager;
+        this.jdbc = jdbc;
     }
 
     @Override
@@ -133,6 +140,31 @@ class JpaCatalogStore implements CatalogStore {
                 mapper.updateSeat(seat, entity);
             }
         }
+    }
+
+    @Override
+    public void recordHoldResponse(UUID messageId, String consumer, HoldResponse response) {
+        jdbc.update("""
+                update processed_messages set hold_outcome = ?, hold_occurred_at = ?
+                where message_id = ? and consumer = ?
+                """, response.outcome().name(), Timestamp.from(response.occurredAt()), messageId, consumer);
+    }
+
+    @Override
+    public Optional<HoldResponse> findPendingHoldResponse(UUID messageId, String consumer) {
+        return jdbc.query("""
+                select hold_outcome, hold_occurred_at from processed_messages
+                where message_id = ? and consumer = ? and hold_outcome is not null and hold_published_at is null
+                """, (row, index) -> new HoldResponse(Outcome.valueOf(row.getString("hold_outcome")),
+                row.getTimestamp("hold_occurred_at").toInstant()), messageId, consumer).stream().findFirst();
+    }
+
+    @Override
+    public void markHoldPublished(UUID messageId, String consumer) {
+        jdbc.update("""
+                update processed_messages set hold_published_at = now()
+                where message_id = ? and consumer = ? and hold_outcome is not null and hold_published_at is null
+                """, messageId, consumer);
     }
 
     private static String contains(String value) {

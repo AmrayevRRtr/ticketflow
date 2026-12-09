@@ -1,5 +1,6 @@
 package com.ticketflow.catalog.application;
 
+import com.ticketflow.catalog.application.SeatHoldService.HoldResponse;
 import com.ticketflow.catalog.domain.Seat;
 import com.ticketflow.catalog.domain.SeatStatus;
 import com.ticketflow.catalog.domain.Show;
@@ -33,4 +34,10 @@ public interface CatalogStore {
     boolean hasSeatStatus(UUID showId, SeatStatus status);
 
     void saveSeats(List<Seat> seats);
+
+    void recordHoldResponse(UUID messageId, String consumer, HoldResponse response);
+
+    Optional<HoldResponse> findPendingHoldResponse(UUID messageId, String consumer);
+
+    void markHoldPublished(UUID messageId, String consumer);
 }

@@ -37,6 +37,7 @@ class SeatTest {
     void availableSeatsCannotBeSoldOrReleasedWithoutAHold() {
         assertThatThrownBy(() -> available.sell(booking)).isInstanceOf(CatalogRuleException.class);
         assertThatThrownBy(() -> available.release(booking)).isInstanceOf(CatalogRuleException.class);
+        assertThatThrownBy(() -> available.releaseSold(booking)).isInstanceOf(CatalogRuleException.class);
     }
 
     @Test
@@ -48,14 +49,17 @@ class SeatTest {
         assertThatThrownBy(() -> held.hold(anotherBooking)).isInstanceOf(CatalogRuleException.class);
         assertThatThrownBy(() -> held.sell(anotherBooking)).isInstanceOf(CatalogRuleException.class);
         assertThatThrownBy(() -> held.release(anotherBooking)).isInstanceOf(CatalogRuleException.class);
+        assertThatThrownBy(() -> held.releaseSold(booking)).isInstanceOf(CatalogRuleException.class);
     }
 
     @Test
-    void soldSeatsRejectFurtherTransitions() {
+    void onlyTheMatchingBookingCanReleaseASoldSeat() {
         Seat sold = available.hold(booking).sell(booking);
 
         assertThatThrownBy(() -> sold.hold(booking)).isInstanceOf(CatalogRuleException.class);
         assertThatThrownBy(() -> sold.sell(booking)).isInstanceOf(CatalogRuleException.class);
         assertThatThrownBy(() -> sold.release(booking)).isInstanceOf(CatalogRuleException.class);
+        assertThatThrownBy(() -> sold.releaseSold(UUID.randomUUID())).isInstanceOf(CatalogRuleException.class);
+        assertThat(sold.releaseSold(booking)).isEqualTo(available);
     }
 }

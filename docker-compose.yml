@@ -101,6 +101,7 @@ services:
       <<: *kafka-environment
       BOOKING_DB_PASSWORD: "${BOOKING_DB_PASSWORD:?Set BOOKING_DB_PASSWORD in .env}"
       CATALOG_SERVICE_URL: "${CATALOG_SERVICE_URL:?Set CATALOG_SERVICE_URL in .env}"
+      REFUND_WINDOW_HOURS: "${REFUND_WINDOW_HOURS:-24}"
 
   payment-service:
     <<: *business-service
