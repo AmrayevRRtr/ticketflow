@@ -1,0 +1,92 @@
+# Builds and tests every pull request and every push to main, and checks the commits and the diff.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: mvn verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      # Unit tests (surefire) and Testcontainers ITs (failsafe); Docker is available on GitHub runners.
+      - run: mvn -B verify
+      - name: Keep the test reports of a failed build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: "**/target/*-reports/"
+          retention-days: 7
+
+  commit-messages:
+    name: no AI attribution in commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check authors and messages of the new commits
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # The same check every member runs before a push, and the same words as .githooks/commit-msg.
+          found=$(git log "$BASE..$HEAD" --format='%h %an <%ae>%n%B' \
+            | grep -i -E 'claude|anthropic|codex|openai|co-authored-by|generated with' || true)
+          if [ -n "$found" ]; then
+            echo "::error::A commit names an AI tool or has a co-author trailer:"
+            echo "$found"
+            exit 1
+          fi
+          echo "Checked $(git rev-list --count "$BASE..$HEAD") commit(s): clean."
+
+  secrets:
+    name: no secrets in the diff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Grep the added lines for secret patterns
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          status=0
+          if git diff --name-only --diff-filter=A "$BASE...$HEAD" | grep -E '(^|/)\.env$'; then
+            echo "::error::A .env file is committed; keep only .env.example in Git."
+            status=1
+          fi
+          # Private keys, AWS access keys, GitHub tokens, Slack tokens.
+          patterns='-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|xox[baprs]-[A-Za-z0-9-]{10,}'
+          # -e: the pattern starts with "-"; exit code 1 = no match, 2 = grep error (must not pass silently).
+          git diff -U0 "$BASE...$HEAD" | grep -E '^\+' | grep -v -E '^\+\+\+' > added.txt || true
+          rc=0
+          found=$(grep -n -E -e "$patterns" added.txt) || rc=$?
+          if [ "$rc" -gt 1 ]; then
+            echo "::error::The secret scan itself failed (grep exit $rc)."
+            exit 2
+          fi
+          if [ -n "$found" ]; then
+            echo "::error::The diff adds something that looks like a secret:"
+            echo "$found"
+            status=1
+          fi
+          exit $status
