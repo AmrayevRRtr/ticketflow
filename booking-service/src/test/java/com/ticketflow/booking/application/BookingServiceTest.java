@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -21,6 +22,7 @@ import com.ticketflow.common.error.NotFoundException;
 import com.ticketflow.common.event.BookingCancelled;
 import com.ticketflow.common.event.BookingConfirmed;
 import com.ticketflow.common.event.BookingCreated;
+import com.ticketflow.common.kafka.IdempotentHandler;
 import com.ticketflow.common.security.CurrentUser;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
@@ -48,8 +50,10 @@ class BookingServiceTest {
     private final CatalogGateway catalog = mock(CatalogGateway.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    /** Behaves like a first delivery: runs the handler. The duplicate case is tested on its own. */
+    private final IdempotentHandler idempotency = firstDelivery();
     private final BookingService service = new BookingService(store, catalog, events,
-            Clock.fixed(NOW, ZoneOffset.UTC), new BookingProperties(24), meters);
+            Clock.fixed(NOW, ZoneOffset.UTC), new BookingProperties(24), idempotency, meters);
 
     private final UUID attendeeId = UUID.randomUUID();
     private final CurrentUser attendee = user(attendeeId, "ATTENDEE");
@@ -149,7 +153,7 @@ class BookingServiceTest {
     void cancelInsideTheConfiguredWindowRaisesBookingCancelledWithoutARefund() {
         // The show starts in 5 days; a 6-day window makes the cancellation non-refundable.
         BookingService strict = new BookingService(store, catalog, events, Clock.fixed(NOW, ZoneOffset.UTC),
-                new BookingProperties(6 * 24), meters);
+                new BookingProperties(6 * 24), idempotency, meters);
         Booking booking = stored(BookingStatus.CONFIRMED);
 
         assertThat(strict.cancel(booking.getId(), attendee).isRefundEligible()).isFalse();
@@ -181,7 +185,7 @@ class BookingServiceTest {
     void paymentSucceededConfirmsAPendingBookingAndRaisesBookingConfirmed() {
         Booking booking = stored(BookingStatus.PENDING);
 
-        service.confirmAfterPayment(booking.getId());
+        service.confirmAfterPayment(UUID.randomUUID(), booking.getId());
 
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
         verify(store).update(booking);
@@ -197,7 +201,7 @@ class BookingServiceTest {
     void paymentFailedCancelsAPendingBookingAndRaisesBookingCancelled() {
         Booking booking = stored(BookingStatus.PENDING);
 
-        service.cancelAfterFailedPayment(booking.getId());
+        service.cancelAfterFailedPayment(UUID.randomUUID(), booking.getId());
 
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
         ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
@@ -212,7 +216,7 @@ class BookingServiceTest {
     void seatsHoldRejectedRejectsAPendingBookingWithoutAnEvent() {
         Booking booking = stored(BookingStatus.PENDING);
 
-        service.rejectAfterFailedHold(booking.getId());
+        service.rejectAfterFailedHold(UUID.randomUUID(), booking.getId());
 
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.REJECTED);
         verify(store).update(booking);
@@ -224,9 +228,9 @@ class BookingServiceTest {
         Booking rejected = stored(BookingStatus.REJECTED);
         Booking cancelled = stored(BookingStatus.CANCELLED);
 
-        service.confirmAfterPayment(rejected.getId());
-        service.cancelAfterFailedPayment(cancelled.getId());
-        service.rejectAfterFailedHold(cancelled.getId());
+        service.confirmAfterPayment(UUID.randomUUID(), rejected.getId());
+        service.cancelAfterFailedPayment(UUID.randomUUID(), cancelled.getId());
+        service.rejectAfterFailedHold(UUID.randomUUID(), cancelled.getId());
 
         assertThat(rejected.getStatus()).isEqualTo(BookingStatus.REJECTED);
         assertThat(cancelled.getStatus()).isEqualTo(BookingStatus.CANCELLED);
@@ -238,9 +242,21 @@ class BookingServiceTest {
     void aRepeatedPaymentSucceededForAConfirmedBookingIsIgnored() {
         Booking confirmed = stored(BookingStatus.CONFIRMED);
 
-        service.confirmAfterPayment(confirmed.getId());
+        service.confirmAfterPayment(UUID.randomUUID(), confirmed.getId());
 
         verify(store, never()).update(any());
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void aDuplicatedMessageIsSkippedBeforeTheBookingIsLoaded() {
+        UUID messageId = UUID.randomUUID();
+        UUID bookingId = UUID.randomUUID();
+        doReturn(false).when(idempotency).runOnce(eq(messageId), eq(BookingService.CONSUMER), any());
+
+        service.confirmAfterPayment(messageId, bookingId);
+
+        verify(store, never()).findById(any());
         verify(events, never()).publishEvent(any(Object.class));
     }
 
@@ -248,7 +264,7 @@ class BookingServiceTest {
     void aSagaEventForAnUnknownBookingFailsSoItEndsInTheDlt() {
         when(store.findById(any())).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.confirmAfterPayment(UUID.randomUUID()))
+        assertThatThrownBy(() -> service.confirmAfterPayment(UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(NotFoundException.class);
     }
 
@@ -298,5 +314,14 @@ class BookingServiceTest {
     private static CurrentUser user(UUID id, String role) {
         Jwt jwt = Jwt.withTokenValue("token").header("alg", "HS256").subject(id.toString()).build();
         return new CurrentUser(new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("ROLE_" + role))));
+    }
+
+    private static IdempotentHandler firstDelivery() {
+        IdempotentHandler handler = mock(IdempotentHandler.class);
+        when(handler.runOnce(any(), any(), any())).thenAnswer(call -> {
+            call.<Runnable>getArgument(2).run();
+            return true;
+        });
+        return handler;
     }
 }

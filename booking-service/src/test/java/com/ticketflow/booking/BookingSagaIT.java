@@ -1,12 +1,15 @@
 package com.ticketflow.booking;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ticketflow.booking.application.BookingService;
+import com.ticketflow.booking.persistence.BookingStore;
 import com.ticketflow.common.event.PaymentFailed;
 import com.ticketflow.common.event.PaymentSucceeded;
 import com.ticketflow.common.event.SeatsHoldRejected;
@@ -86,6 +89,10 @@ class BookingSagaIT {
     @MockitoSpyBean
     private BookingService bookings;
 
+    /** Spied to prove that a duplicate is skipped before the booking is even loaded. */
+    @MockitoSpyBean
+    private BookingStore store;
+
     private final TestRestTemplate http;
     private final JdbcTemplate database;
     private final EventPublisher publisher;
@@ -125,7 +132,7 @@ class BookingSagaIT {
         assertThat(json.readTree(dead.value()).get("eventType").asText()).isEqualTo("PaymentSucceeded");
         assertThat(header(dead, "kafka_dlt-exception-message")).contains("was not found");
         // First attempt plus 3 retries, then the recoverer sent it to the DLT.
-        verify(bookings, times(4)).confirmAfterPayment(unknownBooking);
+        verify(bookings, times(4)).confirmAfterPayment(any(), eq(unknownBooking));
     }
 
     @Test
@@ -142,6 +149,24 @@ class BookingSagaIT {
                 UUID.randomUUID(), PaymentFailed.Reason.CARD_DECLINED));
         awaitConsumed(late);
         assertThat(status(bookingId)).isEqualTo("CONFIRMED");
+    }
+
+    @Test
+    void aDuplicatedPaymentSucceededIsHandledOnlyOnce() throws Exception {
+        UUID bookingId = createBooking();
+        PaymentSucceeded succeeded = new PaymentSucceeded(UUID.randomUUID(), Instant.now(), bookingId,
+                UUID.randomUUID(), 10_000, "KZT");
+
+        publish(succeeded);
+        RecordMetadata duplicate = publish(succeeded);
+        awaitConsumed(duplicate);
+
+        assertThat(status(bookingId)).isEqualTo("CONFIRMED");
+        assertThat(database.queryForObject(
+                "select count(*) from processed_messages where message_id = ? and consumer = 'booking-service'",
+                Integer.class, succeeded.messageId())).isEqualTo(1);
+        // The second copy stopped at processed_messages; the status check alone would have loaded the booking.
+        verify(store, times(1)).findById(bookingId);
     }
 
     @Test
