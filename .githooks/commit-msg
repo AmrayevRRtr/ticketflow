@@ -1,0 +1,16 @@
+#!/bin/sh
+# Rejects a commit message that names an AI tool or carries a co-author trailer.
+# Enable it once per clone:  git config core.hooksPath .githooks
+#
+# Git passes the path of the message file as $1. Comment lines (#) and the diff that
+# "git commit -v" appends below the scissors line are not part of the message, so they are skipped.
+
+PATTERN='claude|anthropic|codex|openai|co-authored-by|generated with'
+
+matches=$(sed '/^# -* >8 -*$/,$d' "$1" | grep -v '^#' | grep -n -i -E "$PATTERN")
+if [ -n "$matches" ]; then
+    echo "commit-msg: rejected, the message must not name AI tools or add a co-author trailer:" >&2
+    echo "$matches" >&2
+    exit 1
+fi
+exit 0
