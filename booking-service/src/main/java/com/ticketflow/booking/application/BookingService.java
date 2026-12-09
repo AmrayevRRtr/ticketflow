@@ -11,6 +11,7 @@ import com.ticketflow.booking.persistence.BookingStore;
 import com.ticketflow.common.error.ConflictException;
 import com.ticketflow.common.error.ForbiddenException;
 import com.ticketflow.common.error.NotFoundException;
+import com.ticketflow.common.kafka.IdempotentHandler;
 import com.ticketflow.common.security.Audited;
 import com.ticketflow.common.security.CurrentUser;
 import io.micrometer.core.instrument.Counter;
@@ -39,21 +40,25 @@ public class BookingService {
     private static final Logger LOGGER = LoggerFactory.getLogger(BookingService.class);
     static final Instant SEARCH_START = Instant.EPOCH;
     static final Instant SEARCH_END = Instant.parse("9999-12-31T00:00:00Z");
+    /** Name of this service in processed_messages (same as its Kafka consumer group). */
+    public static final String CONSUMER = "booking-service";
 
     private final BookingStore store;
     private final CatalogGateway catalog;
     private final ApplicationEventPublisher events;
     private final Clock clock;
     private final BookingProperties properties;
+    private final IdempotentHandler idempotency;
     private final Counter bookingsCreated;
 
     public BookingService(BookingStore store, CatalogGateway catalog, ApplicationEventPublisher events, Clock clock,
-                          BookingProperties properties, MeterRegistry meterRegistry) {
+                          BookingProperties properties, IdempotentHandler idempotency, MeterRegistry meterRegistry) {
         this.store = store;
         this.catalog = catalog;
         this.events = events;
         this.clock = clock;
         this.properties = properties;
+        this.idempotency = idempotency;
         this.bookingsCreated = Counter.builder("bookings.created")
                 .description("Bookings created (status PENDING)")
                 .register(meterRegistry);
@@ -123,7 +128,11 @@ public class BookingService {
 
     /** PaymentSucceeded: PENDING -> CONFIRMED and BookingConfirmed (catalog marks the seats SOLD). */
     @Transactional
-    public void confirmAfterPayment(UUID bookingId) {
+    public void confirmAfterPayment(UUID messageId, UUID bookingId) {
+        idempotency.runOnce(messageId, CONSUMER, () -> confirm(bookingId));
+    }
+
+    private void confirm(UUID bookingId) {
         Booking booking = load(bookingId);
         if (ignoredBecauseNotPending(booking, "PaymentSucceeded")) {
             return;
@@ -136,7 +145,11 @@ public class BookingService {
 
     /** PaymentFailed (compensation): PENDING -> CANCELLED (PAYMENT_FAILED) and BookingCancelled (catalog releases). */
     @Transactional
-    public void cancelAfterFailedPayment(UUID bookingId) {
+    public void cancelAfterFailedPayment(UUID messageId, UUID bookingId) {
+        idempotency.runOnce(messageId, CONSUMER, () -> cancelAfterPaymentFailure(bookingId));
+    }
+
+    private void cancelAfterPaymentFailure(UUID bookingId) {
         Booking booking = load(bookingId);
         if (ignoredBecauseNotPending(booking, "PaymentFailed")) {
             return;
@@ -149,7 +162,11 @@ public class BookingService {
 
     /** SeatsHoldRejected: PENDING -> REJECTED. Nothing was held or charged, so no event is needed. */
     @Transactional
-    public void rejectAfterFailedHold(UUID bookingId) {
+    public void rejectAfterFailedHold(UUID messageId, UUID bookingId) {
+        idempotency.runOnce(messageId, CONSUMER, () -> reject(bookingId));
+    }
+
+    private void reject(UUID bookingId) {
         Booking booking = load(bookingId);
         if (ignoredBecauseNotPending(booking, "SeatsHoldRejected")) {
             return;
@@ -159,9 +176,9 @@ public class BookingService {
     }
 
     /**
-     * Saga events only move a PENDING booking. A booking that already left PENDING (a terminal
-     * status, or CONFIRMED after a repeated PaymentSucceeded) means the event was already handled
-     * or arrived late: it is logged and ignored, so redelivery is harmless.
+     * Second line of defence after processed_messages: saga events only move a PENDING booking. A
+     * booking that already left PENDING means a different message about the same booking was
+     * handled before, or this one arrived late: it is logged and ignored.
      */
     private static boolean ignoredBecauseNotPending(Booking booking, String eventName) {
         if (booking.getStatus() == BookingStatus.PENDING) {

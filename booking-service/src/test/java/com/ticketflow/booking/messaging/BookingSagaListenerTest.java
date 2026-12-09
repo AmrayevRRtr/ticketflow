@@ -18,30 +18,31 @@ class BookingSagaListenerTest {
 
     private final BookingService bookings = mock(BookingService.class);
     private final BookingSagaListener listener = new BookingSagaListener(bookings);
+    private final UUID messageId = UUID.randomUUID();
     private final UUID bookingId = UUID.randomUUID();
 
     @Test
     void paymentSucceededConfirmsTheBooking() {
-        listener.onPaymentEvent(new PaymentSucceeded(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(),
+        listener.onPaymentEvent(new PaymentSucceeded(messageId, Instant.now(), bookingId, UUID.randomUUID(),
                 9_000, "KZT"));
 
-        verify(bookings).confirmAfterPayment(bookingId);
+        verify(bookings).confirmAfterPayment(messageId, bookingId);
     }
 
     @Test
     void paymentFailedCancelsTheBooking() {
-        listener.onPaymentEvent(new PaymentFailed(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(),
+        listener.onPaymentEvent(new PaymentFailed(messageId, Instant.now(), bookingId, UUID.randomUUID(),
                 PaymentFailed.Reason.CARD_DECLINED));
 
-        verify(bookings).cancelAfterFailedPayment(bookingId);
+        verify(bookings).cancelAfterFailedPayment(messageId, bookingId);
     }
 
     @Test
     void seatsHoldRejectedRejectsTheBooking() {
-        listener.onInventoryEvent(new SeatsHoldRejected(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(),
+        listener.onInventoryEvent(new SeatsHoldRejected(messageId, Instant.now(), bookingId, UUID.randomUUID(),
                 List.of(), SeatsHoldRejected.Reason.SEAT_UNAVAILABLE));
 
-        verify(bookings).rejectAfterFailedHold(bookingId);
+        verify(bookings).rejectAfterFailedHold(messageId, bookingId);
     }
 
     @Test
