@@ -40,6 +40,9 @@ import org.testcontainers.kafka.KafkaContainer;
  * PENDING booking and BookingCreated appears on booking.events with key = bookingId.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // Cached contexts close at JVM exit, after the containers stopped: a running OutboxRelay
+        // must give up on the dead database quickly instead of the default 30 s.
+        "spring.datasource.hikari.connection-timeout=2000",
         "ticketflow.security.jwt.secret=" + BookingIT.JWT_SECRET,
         "ticketflow.security.jwt.issuer=" + BookingIT.JWT_ISSUER,
         "ticketflow.security.jwt.ttl-minutes=15"

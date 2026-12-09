@@ -29,6 +29,9 @@ import org.testcontainers.kafka.KafkaContainer;
 
 /** The real HttpCatalogGateway with catalog stopped: POST /bookings answers 503 + Retry-After and the breaker opens. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // Cached contexts close at JVM exit, after the containers stopped: a running OutboxRelay
+        // must give up on the dead database quickly instead of the default 30 s.
+        "spring.datasource.hikari.connection-timeout=2000",
         "ticketflow.security.jwt.secret=" + CatalogUnavailableIT.JWT_SECRET,
         "ticketflow.security.jwt.issuer=" + CatalogUnavailableIT.JWT_ISSUER,
         "ticketflow.security.jwt.ttl-minutes=15"

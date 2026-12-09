@@ -54,6 +54,9 @@ import org.testcontainers.kafka.KafkaContainer;
  * and proves that booking-service ends with exactly one CONFIRMED booking and the others REJECTED.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // Cached contexts close at JVM exit, after the containers stopped: a running OutboxRelay
+        // must give up on the dead database quickly instead of the default 30 s.
+        "spring.datasource.hikari.connection-timeout=2000",
         "ticketflow.security.jwt.secret=" + SameSeatBookingIT.JWT_SECRET,
         "ticketflow.security.jwt.issuer=" + SameSeatBookingIT.JWT_ISSUER,
         "ticketflow.security.jwt.ttl-minutes=15"

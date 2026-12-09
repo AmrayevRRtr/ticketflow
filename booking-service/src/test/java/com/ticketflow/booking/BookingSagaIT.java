@@ -59,6 +59,9 @@ import org.testcontainers.kafka.KafkaContainer;
  * for a booking that already left PENDING is ignored.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        // Cached contexts close at JVM exit, after the containers stopped: a running OutboxRelay
+        // must give up on the dead database quickly instead of the default 30 s.
+        "spring.datasource.hikari.connection-timeout=2000",
         "ticketflow.security.jwt.secret=" + BookingSagaIT.JWT_SECRET,
         "ticketflow.security.jwt.issuer=" + BookingSagaIT.JWT_ISSUER,
         "ticketflow.security.jwt.ttl-minutes=15",
