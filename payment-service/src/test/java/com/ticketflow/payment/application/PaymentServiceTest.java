@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -14,6 +15,7 @@ import static org.mockito.Mockito.when;
 import com.ticketflow.common.error.ConflictException;
 import com.ticketflow.common.error.ForbiddenException;
 import com.ticketflow.common.error.NotFoundException;
+import com.ticketflow.common.kafka.IdempotentHandler;
 import com.ticketflow.common.security.CurrentUser;
 import com.ticketflow.payment.domain.ChargeRequest;
 import com.ticketflow.payment.domain.ChargeResult;
@@ -27,8 +29,12 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,13 +57,31 @@ class PaymentServiceTest {
     private PaymentStore store;
     @Mock
     private PaymentProvider provider;
+    @Mock
+    private IdempotentHandler idempotency;
+    private final Map<UUID, Payment> saved = new HashMap<>();
+    private final Set<UUID> processed = new HashSet<>();
     private SimpleMeterRegistry registry;
     private PaymentService service;
 
     @BeforeEach
     void setUp() {
         registry = new SimpleMeterRegistry();
-        service = new PaymentService(store, provider, new PaymentMetrics(registry), Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new PaymentService(store, provider, new PaymentMetrics(registry), idempotency,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        // The store remembers inserted payments, so charge() can return the stored one.
+        lenient().doAnswer(call -> saved.put(call.<Payment>getArgument(0).getBookingId(), call.getArgument(0)))
+                .when(store).insert(any());
+        lenient().when(store.findByBookingId(any()))
+                .thenAnswer(call -> Optional.ofNullable(saved.get(call.<UUID>getArgument(0))));
+        // Like the real IdempotentHandler: runs the handler only for a messageId it has not seen.
+        lenient().when(idempotency.runOnce(any(), eq(PaymentService.CONSUMER), any())).thenAnswer(call -> {
+            boolean first = processed.add(call.getArgument(0));
+            if (first) {
+                call.<Runnable>getArgument(2).run();
+            }
+            return first;
+        });
     }
 
     private static ChargeCommand command(String token) {
@@ -84,7 +108,7 @@ class PaymentServiceTest {
     void approvedChargeIsStoredAndCounted() {
         when(provider.charge(any())).thenReturn(ChargeResult.approve());
 
-        Payment payment = service.charge(command("tok_ok"));
+        Payment payment = service.charge(UUID.randomUUID(), command("tok_ok"));
 
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         verify(store).insert(payment);
@@ -98,7 +122,7 @@ class PaymentServiceTest {
                 .thenReturn(ChargeResult.decline(FailureReason.PROVIDER_ERROR))
                 .thenReturn(ChargeResult.approve());
 
-        Payment payment = service.charge(command("tok_flaky"));
+        Payment payment = service.charge(UUID.randomUUID(), command("tok_flaky"));
 
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(payment.getAttempts()).hasSize(3);
@@ -109,7 +133,7 @@ class PaymentServiceTest {
     void declinedCardFailsAfterOneAttempt() {
         when(provider.charge(any())).thenReturn(ChargeResult.decline(FailureReason.CARD_DECLINED));
 
-        Payment payment = service.charge(command("tok_declined"));
+        Payment payment = service.charge(UUID.randomUUID(), command("tok_declined"));
 
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
         verify(provider, times(1)).charge(any());
@@ -121,7 +145,7 @@ class PaymentServiceTest {
         Payment existing = succeeded();
         when(store.findByBookingId(existing.getBookingId())).thenReturn(Optional.of(existing));
 
-        Payment result = service.charge(new ChargeCommand(existing.getBookingId(), OWNER, existing.getAmount(), "tok_ok"));
+        Payment result = service.charge(UUID.randomUUID(), new ChargeCommand(existing.getBookingId(), OWNER, existing.getAmount(), "tok_ok"));
 
         assertThat(result).isSameAs(existing);
         verify(provider, never()).charge(any());
@@ -171,24 +195,22 @@ class PaymentServiceTest {
 
     @Test
     void eligibleCancelRefundsASucceededPayment() {
-        Payment payment = succeeded();
-        when(store.findByBookingId(payment.getBookingId())).thenReturn(Optional.of(payment));
+        Payment payment = stored(succeeded());
 
-        assertThat(service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST", true))
-                .hasValueSatisfying(refunded -> assertThat(refunded.getStatus()).isEqualTo(PaymentStatus.REFUNDED));
+        service.refundCancelledBooking(UUID.randomUUID(), payment.getBookingId(), "Booking cancelled: USER_REQUEST", true);
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
         verify(store).update(payment);
         assertThat(processed("refunded")).isEqualTo(1);
     }
 
     @Test
     void notEligibleCancelKeepsThePaymentSucceeded() {
-        Payment payment = succeeded();
+        Payment payment = stored(succeeded());
 
-        assertThat(service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST", false))
-                .isEmpty();
+        service.refundCancelledBooking(UUID.randomUUID(), payment.getBookingId(), "Booking cancelled: USER_REQUEST", false);
 
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
-        verify(store, never()).findByBookingId(any());
         verify(store, never()).update(any());
         assertThat(processed("refunded")).isZero();
     }
@@ -197,27 +219,45 @@ class PaymentServiceTest {
     void paymentFailedCancelIsIgnored() {
         Payment failed = Payment.create(UUID.randomUUID(), OWNER, new Money(10_000, "KZT"), NOW);
         failed.recordAttempt(false, FailureReason.CARD_DECLINED, NOW);
+        stored(failed);
 
-        assertThat(service.refundCancelledBooking(failed.getBookingId(), "Booking cancelled: PAYMENT_FAILED", false))
-                .isEmpty();
-        // Even a wrongly flagged event cannot refund a FAILED payment.
-        when(store.findByBookingId(failed.getBookingId())).thenReturn(Optional.of(failed));
-        assertThat(service.refundCancelledBooking(failed.getBookingId(), "Booking cancelled: PAYMENT_FAILED", true))
-                .isEmpty();
-        assertThat(service.refundCancelledBooking(UUID.randomUUID(), "Booking cancelled: USER_REQUEST", true)).isEmpty();
+        service.refundCancelledBooking(UUID.randomUUID(), failed.getBookingId(), "Booking cancelled: PAYMENT_FAILED", false);
+        // Even a wrongly flagged event cannot refund a FAILED payment or a booking without payment.
+        service.refundCancelledBooking(UUID.randomUUID(), failed.getBookingId(), "Booking cancelled: PAYMENT_FAILED", true);
+        service.refundCancelledBooking(UUID.randomUUID(), UUID.randomUUID(), "Booking cancelled: USER_REQUEST", true);
+
+        assertThat(failed.getStatus()).isEqualTo(PaymentStatus.FAILED);
         verify(store, never()).update(any());
     }
 
     @Test
-    void aDuplicatedEligibleCancelRefundsOnce() {
-        Payment payment = succeeded();
-        when(store.findByBookingId(payment.getBookingId())).thenReturn(Optional.of(payment));
+    void aDuplicatedCancelMessageRefundsOnce() {
+        Payment payment = stored(succeeded());
+        UUID messageId = UUID.randomUUID();
 
-        service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST", true);
-        assertThat(service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST", true))
-                .isEmpty();
+        service.refundCancelledBooking(messageId, payment.getBookingId(), "Booking cancelled: USER_REQUEST", true);
+        service.refundCancelledBooking(messageId, payment.getBookingId(), "Booking cancelled: USER_REQUEST", true);
 
         verify(store, times(1)).update(payment);
         assertThat(processed("refunded")).isEqualTo(1);
+    }
+
+    @Test
+    void aDuplicatedSeatsHeldMessageChargesOnceAndReturnsTheStoredPayment() {
+        when(provider.charge(any())).thenReturn(ChargeResult.approve());
+        UUID messageId = UUID.randomUUID();
+        ChargeCommand command = command("tok_ok");
+
+        Payment first = service.charge(messageId, command);
+        Payment second = service.charge(messageId, command);
+
+        assertThat(second).isSameAs(first);
+        verify(provider, times(1)).charge(any());
+        verify(store, times(1)).insert(any());
+    }
+
+    private Payment stored(Payment payment) {
+        saved.put(payment.getBookingId(), payment);
+        return payment;
     }
 }

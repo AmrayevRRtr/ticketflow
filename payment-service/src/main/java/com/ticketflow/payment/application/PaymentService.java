@@ -3,6 +3,7 @@ package com.ticketflow.payment.application;
 import com.ticketflow.common.error.ConflictException;
 import com.ticketflow.common.error.ForbiddenException;
 import com.ticketflow.common.error.NotFoundException;
+import com.ticketflow.common.kafka.IdempotentHandler;
 import com.ticketflow.common.security.Audited;
 import com.ticketflow.common.security.CurrentUser;
 import com.ticketflow.payment.domain.ChargeRequest;
@@ -34,28 +35,41 @@ public class PaymentService {
     static final Instant SEARCH_END = Instant.parse("9999-12-31T00:00:00Z");
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentService.class);
 
+    /** Consumer name in processed_messages; the same as the Kafka consumer group. */
+    static final String CONSUMER = "payment-service";
+
     private final PaymentStore store;
     private final PaymentProvider provider;
     private final PaymentMetrics metrics;
+    private final IdempotentHandler idempotency;
     private final Clock clock;
 
-    public PaymentService(PaymentStore store, PaymentProvider provider, PaymentMetrics metrics, Clock clock) {
+    public PaymentService(PaymentStore store, PaymentProvider provider, PaymentMetrics metrics,
+                          IdempotentHandler idempotency, Clock clock) {
         this.store = store;
         this.provider = provider;
         this.metrics = metrics;
+        this.idempotency = idempotency;
         this.clock = clock;
     }
 
     /**
-     * Charges a booking with up to 3 attempts and stores the payment with every attempt.
-     * A booking that already has a payment is not charged again; the stored payment is returned.
+     * Charges a booking for the SeatsHeld message messageId, with up to 3 attempts, and stores the
+     * payment with every attempt. A message that was already processed is skipped, and a booking
+     * that already has a payment is not charged again. Either way the stored payment is returned,
+     * so the caller can publish its result again (needed when the first publish failed).
      */
     @Transactional
-    public Payment charge(ChargeCommand command) {
+    public Payment charge(UUID messageId, ChargeCommand command) {
+        idempotency.runOnce(messageId, CONSUMER, () -> chargeOnce(command));
+        return store.findByBookingId(command.bookingId()).orElseThrow();
+    }
+
+    private void chargeOnce(ChargeCommand command) {
         var existing = store.findByBookingId(command.bookingId());
         if (existing.isPresent()) {
             LOGGER.info("Booking {} already has payment {}", command.bookingId(), existing.get().getId());
-            return existing.get();
+            return;
         }
         Payment payment = Payment.create(command.bookingId(), command.userId(), command.amount(), clock.instant());
         while (payment.needsAnotherAttempt()) {
@@ -68,7 +82,6 @@ public class PaymentService {
         }
         store.insert(payment);
         metrics.processed(payment.getStatus());
-        return payment;
     }
 
     @Transactional(readOnly = true)
@@ -109,31 +122,35 @@ public class PaymentService {
     }
 
     /**
-     * Refund triggered by BookingCancelled (contract v1.5). booking-service decides refundEligible:
-     * true only when the show starts in at least REFUND_WINDOW_HOURS. The whole payment is refunded
-     * only when the cancel is eligible and the payment is SUCCEEDED; everything else is ignored and
-     * logged, so a repeated event refunds once. Not @Audited: the person's action is the booking
-     * cancel, audited by booking-service with the same correlation id; this is its automatic effect.
+     * Refund triggered by the BookingCancelled message messageId (contract v1.5). booking-service
+     * decides refundEligible: true only when the show starts in at least REFUND_WINDOW_HOURS.
+     * The whole payment is refunded only when the cancel is eligible and the payment is SUCCEEDED;
+     * everything else is ignored and logged. A processed message is skipped, and the status check
+     * is the second line of defence, so a repeated cancel refunds once. Not @Audited: the person's
+     * action is the booking cancel, audited by booking-service with the same correlation id.
      */
     @Transactional
-    public Optional<Payment> refundCancelledBooking(UUID bookingId, String reason, boolean refundEligible) {
+    public void refundCancelledBooking(UUID messageId, UUID bookingId, String reason, boolean refundEligible) {
+        idempotency.runOnce(messageId, CONSUMER, () -> refundOnce(bookingId, reason, refundEligible));
+    }
+
+    private void refundOnce(UUID bookingId, String reason, boolean refundEligible) {
         if (!refundEligible) {
             LOGGER.info("Booking {} cancelled ({}) without refund: not eligible, payment stays as it is",
                     bookingId, reason);
-            return Optional.empty();
+            return;
         }
         Optional<Payment> found = store.findByBookingId(bookingId);
         if (found.isEmpty() || found.get().getStatus() != PaymentStatus.SUCCEEDED) {
             LOGGER.info("Booking {} cancelled; no succeeded payment to refund ({})", bookingId,
                     found.map(payment -> payment.getStatus().name()).orElse("no payment"));
-            return Optional.empty();
+            return;
         }
         Payment payment = found.get();
         payment.refund(reason, clock.instant());
         store.update(payment);
         metrics.processed(PaymentStatus.REFUNDED);
         LOGGER.info("Payment {} refunded for cancelled booking {}", payment.getId(), bookingId);
-        return Optional.of(payment);
     }
 
     @Transactional(readOnly = true)

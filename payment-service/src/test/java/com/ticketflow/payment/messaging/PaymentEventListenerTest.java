@@ -65,13 +65,13 @@ class PaymentEventListenerTest {
     void seatsHeldIsChargedAndPublishesPaymentSucceeded() throws Exception {
         UUID bookingId = UUID.randomUUID();
         Payment payment = payment(bookingId, true);
-        when(payments.charge(any())).thenReturn(payment);
+        when(payments.charge(any(), any())).thenReturn(payment);
         when(publisher.publish(any())).thenReturn(CompletableFuture.completedFuture(null));
 
         listener().onInventoryEvent(seatsHeld(bookingId, "tok_ok"));
 
         ArgumentCaptor<ChargeCommand> command = ArgumentCaptor.forClass(ChargeCommand.class);
-        verify(payments).charge(command.capture());
+        verify(payments).charge(any(), command.capture());
         assertThat(command.getValue().amount()).isEqualTo(new Money(30_000, "KZT"));
         assertThat(command.getValue().paymentToken()).isEqualTo("tok_ok");
         assertThat(published()).isInstanceOfSatisfying(PaymentSucceeded.class, event -> {
@@ -84,7 +84,7 @@ class PaymentEventListenerTest {
     @Test
     void declinedChargePublishesPaymentFailedWithTheReason() throws Exception {
         UUID bookingId = UUID.randomUUID();
-        when(payments.charge(any())).thenReturn(payment(bookingId, false));
+        when(payments.charge(any(), any())).thenReturn(payment(bookingId, false));
         when(publisher.publish(any())).thenReturn(CompletableFuture.completedFuture(null));
 
         listener().onInventoryEvent(seatsHeld(bookingId, "tok_declined"));
@@ -110,17 +110,19 @@ class PaymentEventListenerTest {
 
     @Test
     void bookingCancelledPassesTheRefundDecisionAndOtherBookingEventsAreIgnored() {
-        UUID eligible = UUID.randomUUID();
-        UUID late = UUID.randomUUID();
-        listener().onBookingEvent(cancelled(eligible, BookingCancelled.Reason.USER_REQUEST, true));
-        listener().onBookingEvent(cancelled(late, BookingCancelled.Reason.USER_REQUEST, false));
+        BookingCancelled eligible = cancelled(UUID.randomUUID(), BookingCancelled.Reason.USER_REQUEST, true);
+        BookingCancelled late = cancelled(UUID.randomUUID(), BookingCancelled.Reason.USER_REQUEST, false);
+        listener().onBookingEvent(eligible);
+        listener().onBookingEvent(late);
 
-        verify(payments).refundCancelledBooking(eligible, "Booking cancelled: USER_REQUEST", true);
-        verify(payments).refundCancelledBooking(late, "Booking cancelled: USER_REQUEST", false);
+        verify(payments).refundCancelledBooking(eligible.messageId(), eligible.bookingId(),
+                "Booking cancelled: USER_REQUEST", true);
+        verify(payments).refundCancelledBooking(late.messageId(), late.bookingId(),
+                "Booking cancelled: USER_REQUEST", false);
 
         listener().onBookingEvent(new BookingConfirmed(UUID.randomUUID(), NOW, UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), List.of()));
-        verify(payments, never()).charge(any());
+        verify(payments, never()).charge(any(), any());
     }
 
     private static BookingCancelled cancelled(UUID bookingId, BookingCancelled.Reason reason, boolean refundEligible) {
