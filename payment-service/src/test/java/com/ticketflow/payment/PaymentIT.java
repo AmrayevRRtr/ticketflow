@@ -20,9 +20,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.Test;
@@ -36,6 +41,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -111,9 +117,45 @@ class PaymentIT {
                 .contains("\"eventType\":\"PaymentSucceeded\"", "\"totalMinor\":40000");
         awaitStatus(bookingId, "SUCCEEDED");
 
-        publisher.publish(new BookingCancelled(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(),
-                UUID.randomUUID(), List.of(), BookingCancelled.Reason.USER_REQUEST, true)).get();
+        publisher.publish(cancelled(bookingId, BookingCancelled.Reason.USER_REQUEST, true)).get();
         awaitStatus(bookingId, "REFUNDED");
+    }
+
+    @Test
+    void notEligibleCancelKeepsThePaymentSucceeded() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        publisher.publish(seatsHeld(bookingId, "tok_ok")).get();
+        awaitStatus(bookingId, "SUCCEEDED");
+
+        awaitConsumed(publisher.publish(cancelled(bookingId, BookingCancelled.Reason.USER_REQUEST, false)).get());
+
+        assertThat(status(bookingId)).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void aDuplicatedEligibleCancelRefundsOnce() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        publisher.publish(seatsHeld(bookingId, "tok_ok")).get();
+        awaitStatus(bookingId, "SUCCEEDED");
+
+        BookingCancelled cancel = cancelled(bookingId, BookingCancelled.Reason.USER_REQUEST, true);
+        publisher.publish(cancel).get();
+        awaitConsumed(publisher.publish(cancel).get());
+
+        assertThat(status(bookingId)).isEqualTo("REFUNDED");
+        assertThat(database.queryForObject("select version from payments where booking_id = ?", Long.class, bookingId))
+                .as("one update after the insert").isEqualTo(1L);
+    }
+
+    @Test
+    void paymentFailedCancelIsIgnored() throws Exception {
+        UUID bookingId = UUID.randomUUID();
+        publisher.publish(seatsHeld(bookingId, "tok_declined")).get();
+        awaitStatus(bookingId, "FAILED");
+
+        awaitConsumed(publisher.publish(cancelled(bookingId, BookingCancelled.Reason.PAYMENT_FAILED, false)).get());
+
+        assertThat(status(bookingId)).isEqualTo("FAILED");
     }
 
     @Test
@@ -275,6 +317,36 @@ class PaymentIT {
 
     private static String messageId(String json) {
         return json.replaceAll(".*\"messageId\":\"([^\"]+)\".*", "$1");
+    }
+
+    private static BookingCancelled cancelled(UUID bookingId, BookingCancelled.Reason reason, boolean refundEligible) {
+        return new BookingCancelled(UUID.randomUUID(), Instant.now(), bookingId, UUID.randomUUID(), UUID.randomUUID(),
+                List.of(), reason, refundEligible);
+    }
+
+    private String status(UUID bookingId) {
+        return database.queryForObject("select status from payments where booking_id = ?", String.class, bookingId);
+    }
+
+    /**
+     * Waits until the payment-service consumer group has committed an offset past this record,
+     * so a test can assert that an event was handled even when handling changes nothing.
+     */
+    private void awaitConsumed(SendResult<Object, Object> sent) throws Exception {
+        RecordMetadata record = sent.getRecordMetadata();
+        TopicPartition partition = new TopicPartition(record.topic(), record.partition());
+        try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()))) {
+            long deadline = System.currentTimeMillis() + 30_000;
+            while (System.currentTimeMillis() < deadline) {
+                OffsetAndMetadata committed = admin.listConsumerGroupOffsets("payment-service")
+                        .partitionsToOffsetAndMetadata().get().get(partition);
+                if (committed != null && committed.offset() > record.offset()) {
+                    return;
+                }
+                Thread.sleep(200);
+            }
+        }
+        throw new AssertionError("payment-service did not consume " + partition + "@" + record.offset());
     }
 
     /** Polls the database instead of sleeping; fails after 30 s. */

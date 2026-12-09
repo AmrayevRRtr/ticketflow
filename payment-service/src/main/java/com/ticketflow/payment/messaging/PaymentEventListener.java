@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 /**
  * Kafka entry point of payment-service (the messaging counterpart of the web package).
  * SeatsHeld: charge and publish PaymentSucceeded or PaymentFailed (key = bookingId).
- * BookingCancelled: refund a SUCCEEDED payment. Other events of these topics are ignored.
+ * BookingCancelled: refund a SUCCEEDED payment when refundEligible is true. Other events are ignored.
  * An exception makes the shared error handler retry 3 times and then send the record to the DLT.
  */
 @Component
@@ -55,7 +55,8 @@ public class PaymentEventListener {
     @KafkaListener(topics = Topics.BOOKING_EVENTS, groupId = GROUP)
     public void onBookingEvent(BookingEvent event) {
         if (event instanceof BookingCancelled cancelled) {
-            payments.refundCancelledBooking(cancelled.bookingId(), "Booking cancelled: " + cancelled.reason());
+            payments.refundCancelledBooking(cancelled.bookingId(), "Booking cancelled: " + cancelled.reason(),
+                    cancelled.refundEligible());
         }
     }
 }

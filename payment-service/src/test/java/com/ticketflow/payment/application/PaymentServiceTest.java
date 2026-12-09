@@ -170,24 +170,54 @@ class PaymentServiceTest {
     }
 
     @Test
-    void cancelledBookingRefundsASucceededPayment() {
+    void eligibleCancelRefundsASucceededPayment() {
         Payment payment = succeeded();
         when(store.findByBookingId(payment.getBookingId())).thenReturn(Optional.of(payment));
 
-        assertThat(service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST"))
+        assertThat(service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST", true))
                 .hasValueSatisfying(refunded -> assertThat(refunded.getStatus()).isEqualTo(PaymentStatus.REFUNDED));
         verify(store).update(payment);
         assertThat(processed("refunded")).isEqualTo(1);
     }
 
     @Test
-    void cancelledBookingWithoutASucceededPaymentIsIgnored() {
+    void notEligibleCancelKeepsThePaymentSucceeded() {
+        Payment payment = succeeded();
+
+        assertThat(service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST", false))
+                .isEmpty();
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        verify(store, never()).findByBookingId(any());
+        verify(store, never()).update(any());
+        assertThat(processed("refunded")).isZero();
+    }
+
+    @Test
+    void paymentFailedCancelIsIgnored() {
         Payment failed = Payment.create(UUID.randomUUID(), OWNER, new Money(10_000, "KZT"), NOW);
         failed.recordAttempt(false, FailureReason.CARD_DECLINED, NOW);
-        when(store.findByBookingId(failed.getBookingId())).thenReturn(Optional.of(failed));
 
-        assertThat(service.refundCancelledBooking(failed.getBookingId(), "Booking cancelled: PAYMENT_FAILED")).isEmpty();
-        assertThat(service.refundCancelledBooking(UUID.randomUUID(), "Booking cancelled: USER_REQUEST")).isEmpty();
+        assertThat(service.refundCancelledBooking(failed.getBookingId(), "Booking cancelled: PAYMENT_FAILED", false))
+                .isEmpty();
+        // Even a wrongly flagged event cannot refund a FAILED payment.
+        when(store.findByBookingId(failed.getBookingId())).thenReturn(Optional.of(failed));
+        assertThat(service.refundCancelledBooking(failed.getBookingId(), "Booking cancelled: PAYMENT_FAILED", true))
+                .isEmpty();
+        assertThat(service.refundCancelledBooking(UUID.randomUUID(), "Booking cancelled: USER_REQUEST", true)).isEmpty();
         verify(store, never()).update(any());
+    }
+
+    @Test
+    void aDuplicatedEligibleCancelRefundsOnce() {
+        Payment payment = succeeded();
+        when(store.findByBookingId(payment.getBookingId())).thenReturn(Optional.of(payment));
+
+        service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST", true);
+        assertThat(service.refundCancelledBooking(payment.getBookingId(), "Booking cancelled: USER_REQUEST", true))
+                .isEmpty();
+
+        verify(store, times(1)).update(payment);
+        assertThat(processed("refunded")).isEqualTo(1);
     }
 }
