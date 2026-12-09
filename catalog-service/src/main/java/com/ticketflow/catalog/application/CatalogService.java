@@ -9,6 +9,7 @@ import com.ticketflow.catalog.domain.ShowStatus;
 import com.ticketflow.common.error.ConflictException;
 import com.ticketflow.common.error.ForbiddenException;
 import com.ticketflow.common.error.NotFoundException;
+import com.ticketflow.common.security.Audited;
 import com.ticketflow.common.security.CurrentUser;
 import java.time.Clock;
 import java.time.Instant;
@@ -20,6 +21,8 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -29,6 +32,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class CatalogService {
+
+    static final String SHOW_DETAILS_CACHE = "showDetails";
 
     private static final Set<String> SHOW_SORT_FIELDS = Set.of("id", "title", "city", "startsAt", "status");
 
@@ -51,9 +56,10 @@ public class CatalogService {
         return store.findShows(title, city, status, from, to, pageable);
     }
 
+    @Cacheable(cacheNames = SHOW_DETAILS_CACHE, sync = true)
     @Transactional(readOnly = true)
     public Show get(UUID id) {
-        return store.findShow(id).orElseThrow(() -> showNotFound(id));
+        return loadShow(id);
     }
 
     @Transactional
@@ -64,6 +70,7 @@ public class CatalogService {
         return store.saveShow(Show.draft(user.userId(), title, city, startsAt));
     }
 
+    @CacheEvict(cacheNames = SHOW_DETAILS_CACHE, key = "#id")
     @Transactional
     public Show update(UUID id, String title, String city, Instant startsAt, CurrentUser user) {
         return store.saveShow(ownedShow(id, user).update(title, city, startsAt));
@@ -79,16 +86,19 @@ public class CatalogService {
 
     @Transactional(readOnly = true)
     public List<Seat> seats(UUID id, SeatStatus status) {
-        get(id);
+        loadShow(id);
         return store.findSeats(id, status);
     }
 
+    @CacheEvict(cacheNames = SHOW_DETAILS_CACHE, key = "#id")
     @Transactional
     public Show publish(UUID id, CurrentUser user) {
         Show show = ownedShow(id, user);
         return store.saveShow(withConflict(() -> show.publish(store.hasSeats(id), clock.instant())));
     }
 
+    @CacheEvict(cacheNames = SHOW_DETAILS_CACHE, key = "#id")
+    @Audited("SHOW_DELETED")
     @Transactional
     public void delete(UUID id, CurrentUser user) {
         Show show = ownedShow(id, user);
@@ -106,12 +116,16 @@ public class CatalogService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "seatIds must contain distinct seat IDs");
         }
 
-        Show show = get(showId);
+        Show show = loadShow(showId);
         Map<UUID, Seat> seatsById = store.findSeatsByIds(showId, seatIds).stream()
                 .collect(Collectors.toMap(Seat::id, Function.identity()));
         List<Seat> seats = seatIds.stream().map(id -> requireSeat(seatsById, id, showId)).toList();
         Money total = withConflict(() -> seats.stream().map(Seat::price).reduce(Money::plus).orElseThrow());
         return new CatalogQuote(showId, show.status(), show.startsAt(), total.currency(), total.amountMinor(), seats);
+    }
+
+    private Show loadShow(UUID id) {
+        return store.findShow(id).orElseThrow(() -> showNotFound(id));
     }
 
     private Show ownedShow(UUID id, CurrentUser user) {
