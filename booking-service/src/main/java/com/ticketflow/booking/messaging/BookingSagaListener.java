@@ -16,7 +16,8 @@ import org.springframework.stereotype.Component;
 /**
  * Kafka entry point of booking-service (the messaging counterpart of the web package): it turns
  * saga events into BookingService calls. Each call is one transaction that also records the
- * messageId, so a redelivered message is skipped; the events it raises are sent after the commit. An exception makes the shared error handler retry and then use the DLT.
+ * messageId, so a redelivered message is skipped; the events it raises go to the outbox in the
+ * same transaction. An exception makes the shared error handler retry and then use the DLT.
  */
 @Component
 public class BookingSagaListener {

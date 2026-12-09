@@ -12,10 +12,22 @@ spring:
       ddl-auto: validate
   flyway:
     enabled: true
+  kafka:
+    producer:
+      properties:
+        # OutboxRelay waits for every send: give up after a few seconds when Kafka is down;
+        # the row stays in the outbox and the next run sends it again.
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
 
 booking:
   # Contract v1.5: a user cancellation is refunded only if the show starts in at least this many hours.
   refund-window-hours: ${REFUND_WINDOW_HOURS:24}
+  # ADR-0004: OutboxRelay sends outbox_events to Kafka every relay-interval, at most batch-size rows per run.
+  outbox:
+    relay-interval: 500ms
+    batch-size: 100
   # Contract section 7: synchronous quote from catalog-service behind the circuit breaker "catalog".
   catalog:
     base-url: ${CATALOG_SERVICE_URL:http://localhost:8082}

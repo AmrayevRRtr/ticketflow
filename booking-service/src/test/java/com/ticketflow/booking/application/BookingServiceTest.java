@@ -16,12 +16,14 @@ import com.ticketflow.booking.domain.BookingStatus;
 import com.ticketflow.booking.domain.Money;
 import com.ticketflow.booking.domain.StatusCount;
 import com.ticketflow.booking.persistence.BookingStore;
+import com.ticketflow.booking.persistence.OutboxStore;
 import com.ticketflow.common.error.ConflictException;
 import com.ticketflow.common.error.ForbiddenException;
 import com.ticketflow.common.error.NotFoundException;
 import com.ticketflow.common.event.BookingCancelled;
 import com.ticketflow.common.event.BookingConfirmed;
 import com.ticketflow.common.event.BookingCreated;
+import com.ticketflow.common.event.TicketFlowEvent;
 import com.ticketflow.common.kafka.IdempotentHandler;
 import com.ticketflow.common.security.CurrentUser;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -34,7 +36,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -44,16 +45,17 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 class BookingServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-08T10:00:00Z");
+    private static final BookingProperties.Outbox OUTBOX = new BookingProperties.Outbox(Duration.ofMillis(500), 100);
     private static final Instant SHOW_STARTS = NOW.plus(Duration.ofDays(5));
 
     private final BookingStore store = mock(BookingStore.class);
     private final CatalogGateway catalog = mock(CatalogGateway.class);
-    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final OutboxStore outbox = mock(OutboxStore.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     /** Behaves like a first delivery: runs the handler. The duplicate case is tested on its own. */
     private final IdempotentHandler idempotency = firstDelivery();
-    private final BookingService service = new BookingService(store, catalog, events,
-            Clock.fixed(NOW, ZoneOffset.UTC), new BookingProperties(24), idempotency, meters);
+    private final BookingService service = new BookingService(store, catalog, outbox,
+            Clock.fixed(NOW, ZoneOffset.UTC), new BookingProperties(24, OUTBOX), idempotency, meters);
 
     private final UUID attendeeId = UUID.randomUUID();
     private final CurrentUser attendee = user(attendeeId, "ATTENDEE");
@@ -73,8 +75,8 @@ class BookingServiceTest {
         assertThat(booking.getShowStartsAt()).isEqualTo(SHOW_STARTS);
         verify(store).insert(booking);
 
-        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
-        verify(events).publishEvent(event.capture());
+        ArgumentCaptor<TicketFlowEvent> event = ArgumentCaptor.forClass(TicketFlowEvent.class);
+        verify(outbox).add(event.capture());
         assertThat(event.getValue()).isInstanceOfSatisfying(BookingCreated.class, created -> {
             assertThat(created.bookingId()).isEqualTo(booking.getId());
             assertThat(created.seatIds()).containsExactly(seat1, seat2);
@@ -91,7 +93,7 @@ class BookingServiceTest {
 
         assertThatThrownBy(() -> service.create(command(), attendee)).isInstanceOf(ConflictException.class);
         verify(store, never()).insert(any());
-        verify(events, never()).publishEvent(any(Object.class));
+        verify(outbox, never()).add(any());
     }
 
     @Test
@@ -141,8 +143,8 @@ class BookingServiceTest {
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
         assertThat(booking.isRefundEligible()).isTrue();
         verify(store).update(booking);
-        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
-        verify(events).publishEvent(event.capture());
+        ArgumentCaptor<TicketFlowEvent> event = ArgumentCaptor.forClass(TicketFlowEvent.class);
+        verify(outbox).add(event.capture());
         assertThat(event.getValue()).isInstanceOfSatisfying(BookingCancelled.class, cancelled -> {
             assertThat(cancelled.reason()).isEqualTo(BookingCancelled.Reason.USER_REQUEST);
             assertThat(cancelled.refundEligible()).isTrue();
@@ -152,13 +154,13 @@ class BookingServiceTest {
     @Test
     void cancelInsideTheConfiguredWindowRaisesBookingCancelledWithoutARefund() {
         // The show starts in 5 days; a 6-day window makes the cancellation non-refundable.
-        BookingService strict = new BookingService(store, catalog, events, Clock.fixed(NOW, ZoneOffset.UTC),
-                new BookingProperties(6 * 24), idempotency, meters);
+        BookingService strict = new BookingService(store, catalog, outbox, Clock.fixed(NOW, ZoneOffset.UTC),
+                new BookingProperties(6 * 24, OUTBOX), idempotency, meters);
         Booking booking = stored(BookingStatus.CONFIRMED);
 
         assertThat(strict.cancel(booking.getId(), attendee).isRefundEligible()).isFalse();
-        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
-        verify(events).publishEvent(event.capture());
+        ArgumentCaptor<TicketFlowEvent> event = ArgumentCaptor.forClass(TicketFlowEvent.class);
+        verify(outbox).add(event.capture());
         assertThat(event.getValue()).isInstanceOfSatisfying(BookingCancelled.class, cancelled ->
                 assertThat(cancelled.refundEligible()).isFalse());
     }
@@ -169,7 +171,7 @@ class BookingServiceTest {
 
         assertThatThrownBy(() -> service.cancel(booking.getId(), attendee)).isInstanceOf(ConflictException.class);
         verify(store, never()).update(any());
-        verify(events, never()).publishEvent(any(Object.class));
+        verify(outbox, never()).add(any());
     }
 
     @Test
@@ -189,8 +191,8 @@ class BookingServiceTest {
 
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
         verify(store).update(booking);
-        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
-        verify(events).publishEvent(event.capture());
+        ArgumentCaptor<TicketFlowEvent> event = ArgumentCaptor.forClass(TicketFlowEvent.class);
+        verify(outbox).add(event.capture());
         assertThat(event.getValue()).isInstanceOfSatisfying(BookingConfirmed.class, confirmed -> {
             assertThat(confirmed.bookingId()).isEqualTo(booking.getId());
             assertThat(confirmed.seatIds()).containsExactly(seat1);
@@ -204,8 +206,8 @@ class BookingServiceTest {
         service.cancelAfterFailedPayment(UUID.randomUUID(), booking.getId());
 
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
-        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
-        verify(events).publishEvent(event.capture());
+        ArgumentCaptor<TicketFlowEvent> event = ArgumentCaptor.forClass(TicketFlowEvent.class);
+        verify(outbox).add(event.capture());
         assertThat(event.getValue()).isInstanceOfSatisfying(BookingCancelled.class, cancelled -> {
             assertThat(cancelled.reason()).isEqualTo(BookingCancelled.Reason.PAYMENT_FAILED);
             assertThat(cancelled.refundEligible()).isFalse();
@@ -220,7 +222,7 @@ class BookingServiceTest {
 
         assertThat(booking.getStatus()).isEqualTo(BookingStatus.REJECTED);
         verify(store).update(booking);
-        verify(events, never()).publishEvent(any(Object.class));
+        verify(outbox, never()).add(any());
     }
 
     @Test
@@ -235,7 +237,7 @@ class BookingServiceTest {
         assertThat(rejected.getStatus()).isEqualTo(BookingStatus.REJECTED);
         assertThat(cancelled.getStatus()).isEqualTo(BookingStatus.CANCELLED);
         verify(store, never()).update(any());
-        verify(events, never()).publishEvent(any(Object.class));
+        verify(outbox, never()).add(any());
     }
 
     @Test
@@ -245,7 +247,7 @@ class BookingServiceTest {
         service.confirmAfterPayment(UUID.randomUUID(), confirmed.getId());
 
         verify(store, never()).update(any());
-        verify(events, never()).publishEvent(any(Object.class));
+        verify(outbox, never()).add(any());
     }
 
     @Test
@@ -257,7 +259,7 @@ class BookingServiceTest {
         service.confirmAfterPayment(messageId, bookingId);
 
         verify(store, never()).findById(any());
-        verify(events, never()).publishEvent(any(Object.class));
+        verify(outbox, never()).add(any());
     }
 
     @Test
