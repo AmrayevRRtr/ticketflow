@@ -39,18 +39,27 @@ public record Seat(UUID id, UUID showId, int rowNumber, int seatNumber, Money pr
     }
 
     public Seat sell(UUID booking) {
-        requireHoldBy(booking);
+        requireBookingState(booking, HELD);
         return new Seat(id, showId, rowNumber, seatNumber, price, SOLD, bookingId);
     }
 
     public Seat release(UUID booking) {
-        requireHoldBy(booking);
+        requireBookingState(booking, HELD);
+        return availableAgain();
+    }
+
+    public Seat releaseSold(UUID booking) {
+        requireBookingState(booking, SOLD);
+        return availableAgain();
+    }
+
+    private Seat availableAgain() {
         return new Seat(id, showId, rowNumber, seatNumber, price, AVAILABLE, null);
     }
 
-    private void requireHoldBy(UUID booking) {
-        if (status != HELD || !Objects.equals(bookingId, booking)) {
-            throw new CatalogRuleException("Seat " + id + " is not held by this booking");
+    private void requireBookingState(UUID booking, SeatStatus expected) {
+        if (status != expected || !Objects.equals(bookingId, booking)) {
+            throw new CatalogRuleException("Seat " + id + " is not " + expected + " for this booking");
         }
     }
 }

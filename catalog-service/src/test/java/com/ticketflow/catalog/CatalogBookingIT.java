@@ -1,9 +1,14 @@
 package com.ticketflow.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.ticketflow.catalog.application.SeatHoldService;
+import com.ticketflow.common.event.BookingCancelled;
+import com.ticketflow.common.event.BookingConfirmed;
 import com.ticketflow.common.event.BookingCreated;
+import com.ticketflow.common.event.BookingEvent;
 import com.ticketflow.common.event.EventJson;
 import com.ticketflow.common.event.SeatsHeld;
 import com.ticketflow.common.event.SeatsHoldRejected;
@@ -18,10 +23,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -61,12 +70,14 @@ class CatalogBookingIT {
     private final JdbcTemplate database;
     private final EventPublisher publisher;
     private final MeterRegistry metrics;
+    private final SeatHoldService holds;
 
     @Autowired
-    CatalogBookingIT(JdbcTemplate database, EventPublisher publisher, MeterRegistry metrics) {
+    CatalogBookingIT(JdbcTemplate database, EventPublisher publisher, MeterRegistry metrics, SeatHoldService holds) {
         this.database = database;
         this.publisher = publisher;
         this.metrics = metrics;
+        this.holds = holds;
     }
 
     @Test
@@ -87,12 +98,14 @@ class CatalogBookingIT {
         double countBefore = seatsHeldCount();
 
         BookingCreated created = booking(showId, List.of(firstSeat, secondSeat));
-        try (var consumer = inventoryConsumer()) {
-            publisher.publish(created).get(15, TimeUnit.SECONDS);
-            publisher.publish(created).get(15, TimeUnit.SECONDS);
-            List<TicketFlowEvent> responses = eventsFor(consumer, created.bookingId(), 2);
+        // The process may stop after the hold commits but before the Kafka response is sent.
+        var pending = holds.hold(created).orElseThrow();
+        assertThat(pending.outcome()).isEqualTo(SeatHoldService.Outcome.HELD);
+        assertThat(holds.hold(created)).contains(pending);
 
-            assertThat(responses).hasSize(2).allSatisfy(event ->
+        try (var consumer = inventoryConsumer()) {
+            process(created);
+            assertThat(eventsFor(consumer, created.bookingId(), 1)).singleElement().satisfies(event ->
                     assertThat(event).isInstanceOfSatisfying(SeatsHeld.class, held -> {
                         assertThat(held.bookingId()).isEqualTo(created.bookingId());
                         assertThat(held.userId()).isEqualTo(created.userId());
@@ -101,8 +114,9 @@ class CatalogBookingIT {
                         assertThat(held.totalMinor()).isEqualTo(created.totalMinor());
                         assertThat(held.currency()).isEqualTo(created.currency());
                         assertThat(held.paymentToken()).isEqualTo(created.paymentToken());
+                        assertThat(held.occurredAt()).isEqualTo(pending.occurredAt());
                     }));
-            assertThat(responses.get(0).messageId()).isEqualTo(responses.get(1).messageId());
+            assertThat(holds.hold(created)).isEmpty();
             assertThat(seatState(firstSeat)).isEqualTo(new SeatState("HELD", created.bookingId(),
                     firstBefore.version() + 1));
             assertThat(seatState(secondSeat)).isEqualTo(new SeatState("HELD", created.bookingId(),
@@ -120,6 +134,93 @@ class CatalogBookingIT {
             assertThat(seatState(freeSeat)).isEqualTo(freeBefore);
             assertThat(seatsHeldCount()).isEqualTo(countBefore + 2);
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(BookingCancelled.Reason.class)
+    void releasesOnlyTheMatchingBookingAndIgnoresReplaysAfterRelease(BookingCancelled.Reason reason) throws Exception {
+        UUID showId = UUID.fromString("11111111-1111-1111-1111-111111111112");
+        List<UUID> seatIds = database.queryForList("""
+                select id from seats where show_id = ? order by id limit 2
+                """, UUID.class, showId);
+        BookingCreated created = booking(showId, seatIds);
+        UUID seat = seatIds.getFirst();
+        long initialVersion = seatState(seat).version();
+
+        process(created);
+        assertThat(seatState(seat)).isEqualTo(new SeatState("HELD", created.bookingId(), initialVersion + 1));
+
+        if (reason == BookingCancelled.Reason.USER_REQUEST) {
+            BookingConfirmed confirmed = confirmed(created, created.bookingId(), seatIds);
+            process(confirmed);
+            assertThat(seatState(seat)).isEqualTo(new SeatState("SOLD", created.bookingId(), initialVersion + 2));
+            process(confirmed(created, created.bookingId(), seatIds));
+            assertThat(seatState(seat)).isEqualTo(new SeatState("SOLD", created.bookingId(), initialVersion + 2));
+        }
+
+        // A fresh message with the wrong booking may not modify any of these seats.
+        SeatState beforeCancellation = seatState(seat);
+        var wrongReason = reason == BookingCancelled.Reason.USER_REQUEST
+                ? BookingCancelled.Reason.PAYMENT_FAILED : BookingCancelled.Reason.USER_REQUEST;
+        process(cancelled(created, created.bookingId(), seatIds, wrongReason));
+        assertThat(seatState(seat)).isEqualTo(beforeCancellation);
+        process(cancelled(created, UUID.randomUUID(), seatIds, reason));
+        assertThat(seatState(seat)).isEqualTo(beforeCancellation);
+        BookingCancelled cancelled = cancelled(created, created.bookingId(), seatIds, reason);
+        process(cancelled);
+        SeatState released = new SeatState("AVAILABLE", null, beforeCancellation.version() + 1);
+        assertThat(seatIds).allSatisfy(id -> assertThat(seatState(id).status()).isEqualTo("AVAILABLE"));
+        assertThat(seatState(seat)).isEqualTo(released);
+
+        process(cancelled);
+        process(created);
+        assertThat(seatState(seat)).isEqualTo(released);
+        assertThat(processedCount(created.messageId())).isEqualTo(1);
+        assertThat(processedCount(cancelled.messageId())).isEqualTo(1);
+    }
+
+    @Test
+    void transitionWithAnUnknownSeatLeavesTheWholeBookingUntouched() throws Exception {
+        UUID showId = UUID.fromString("11111111-1111-1111-1111-111111111112");
+        UUID seat = UUID.fromString("33333333-3333-3333-3333-333333333307");
+        BookingCreated created = booking(showId, List.of(seat));
+
+        process(created);
+        SeatState held = seatState(seat);
+        process(confirmed(created, created.bookingId(), List.of(seat, UUID.randomUUID())));
+        assertThat(seatState(seat)).isEqualTo(held);
+        process(cancelled(created, created.bookingId(), List.of(seat, UUID.randomUUID()),
+                BookingCancelled.Reason.PAYMENT_FAILED));
+        assertThat(seatState(seat)).isEqualTo(held);
+    }
+
+    private int processedCount(UUID messageId) {
+        return database.queryForObject("""
+                select count(*) from processed_messages where message_id = ? and consumer = ?
+                """, Integer.class, messageId, SeatHoldService.CONSUMER);
+    }
+
+    private void process(BookingEvent event) throws Exception {
+        var metadata = publisher.publish(event).get(15, TimeUnit.SECONDS).getRecordMetadata();
+        var partition = new TopicPartition(metadata.topic(), metadata.partition());
+        try (var admin = Admin.create(Map.of(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()))) {
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
+                var offsets = admin.listConsumerGroupOffsets(SeatHoldService.CONSUMER)
+                        .partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS);
+                assertThat(offsets).containsKey(partition);
+                assertThat(offsets.get(partition).offset()).isGreaterThan(metadata.offset());
+            });
+        }
+    }
+
+    private static BookingConfirmed confirmed(BookingCreated created, UUID bookingId, List<UUID> seats) {
+        return new BookingConfirmed(UUID.randomUUID(), Instant.now(), bookingId, created.userId(), created.showId(), seats);
+    }
+
+    private static BookingCancelled cancelled(BookingCreated created, UUID bookingId, List<UUID> seats,
+                                                BookingCancelled.Reason reason) {
+        return new BookingCancelled(UUID.randomUUID(), Instant.now(), bookingId, created.userId(), created.showId(),
+                seats, reason, false);
     }
 
     private static KafkaConsumer<String, String> inventoryConsumer() {

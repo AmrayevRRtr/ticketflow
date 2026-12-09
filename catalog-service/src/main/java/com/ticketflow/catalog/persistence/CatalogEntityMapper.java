@@ -34,6 +34,7 @@ interface CatalogEntityMapper {
     @Mapping(target = "hold", ignore = true)
     @Mapping(target = "sell", ignore = true)
     @Mapping(target = "release", ignore = true)
+    @Mapping(target = "releaseSold", ignore = true)
     @Mapping(target = "price", expression = "java(new Money(entity.getPriceMinor(), entity.getCurrency()))")
     Seat toDomain(SeatEntity entity);
 
