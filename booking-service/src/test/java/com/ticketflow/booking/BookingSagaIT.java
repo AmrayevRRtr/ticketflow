@@ -1,9 +1,12 @@
 package com.ticketflow.booking;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ticketflow.booking.application.BookingService;
 import com.ticketflow.common.event.PaymentFailed;
 import com.ticketflow.common.event.PaymentSucceeded;
 import com.ticketflow.common.event.SeatsHoldRejected;
@@ -25,6 +28,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,8 +40,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -51,8 +58,11 @@ import org.testcontainers.kafka.KafkaContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ticketflow.security.jwt.secret=" + BookingSagaIT.JWT_SECRET,
         "ticketflow.security.jwt.issuer=" + BookingSagaIT.JWT_ISSUER,
-        "ticketflow.security.jwt.ttl-minutes=15"
+        "ticketflow.security.jwt.ttl-minutes=15",
+        // Faster retries for the DLT tests; production keeps the contract value of 1 s.
+        "ticketflow.kafka.retry-interval=200ms"
 })
+@ActiveProfiles("stub-catalog")
 @Testcontainers
 class BookingSagaIT {
 
@@ -72,16 +82,50 @@ class BookingSagaIT {
         registry.add("spring.kafka.bootstrap-servers", kafka::getBootstrapServers);
     }
 
+    /** The real service, wrapped so the test can count how often the listener called it. */
+    @MockitoSpyBean
+    private BookingService bookings;
+
     private final TestRestTemplate http;
     private final JdbcTemplate database;
     private final EventPublisher publisher;
+    private final KafkaTemplate<String, String> rawKafka;
     private final ObjectMapper json = new ObjectMapper();
 
     @Autowired
-    BookingSagaIT(TestRestTemplate http, JdbcTemplate database, EventPublisher publisher) {
+    BookingSagaIT(TestRestTemplate http, JdbcTemplate database, EventPublisher publisher,
+                  KafkaTemplate<String, String> rawKafka) {
         this.http = http;
         this.database = database;
         this.publisher = publisher;
+        this.rawKafka = rawKafka;
+    }
+
+    @Test
+    void aMalformedMessageOnPaymentEventsLandsInTheDlt() throws Exception {
+        String key = "malformed-" + UUID.randomUUID();
+        rawKafka.send(Topics.PAYMENT_EVENTS, key, "{\"eventType\":\"PaymentSucceeded\", broken").get();
+
+        ConsumerRecord<String, String> dead = awaitRecord(Topics.deadLetterOf(Topics.PAYMENT_EVENTS), key);
+
+        assertThat(dead.value()).isEqualTo("{\"eventType\":\"PaymentSucceeded\", broken");
+        assertThat(header(dead, "kafka_dlt-exception-fqcn")).contains("DeserializationException");
+        assertThat(header(dead, "kafka_dlt-original-topic")).isEqualTo(Topics.PAYMENT_EVENTS);
+    }
+
+    @Test
+    void anEventThatKeepsFailingLandsInTheDltAfterTheRetries() throws Exception {
+        UUID unknownBooking = UUID.randomUUID();
+        publish(new PaymentSucceeded(UUID.randomUUID(), Instant.now(), unknownBooking, UUID.randomUUID(),
+                10_000, "KZT"));
+
+        ConsumerRecord<String, String> dead = awaitRecord(Topics.deadLetterOf(Topics.PAYMENT_EVENTS),
+                unknownBooking.toString());
+
+        assertThat(json.readTree(dead.value()).get("eventType").asText()).isEqualTo("PaymentSucceeded");
+        assertThat(header(dead, "kafka_dlt-exception-message")).contains("was not found");
+        // First attempt plus 3 retries, then the recoverer sent it to the DLT.
+        verify(bookings, times(4)).confirmAfterPayment(unknownBooking);
     }
 
     @Test
@@ -202,6 +246,31 @@ class BookingSagaIT {
             }
         }
         throw new AssertionError("booking-service did not consume " + sent);
+    }
+
+    /** Reads a topic from the start until a record with this key arrives. */
+    private static ConsumerRecord<String, String> awaitRecord(String topic, String key) {
+        Map<String, Object> config = Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "it-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of(topic));
+            long deadline = System.currentTimeMillis() + DEADLINE.toMillis();
+            while (System.currentTimeMillis() < deadline) {
+                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                    if (key.equals(record.key())) {
+                        return record;
+                    }
+                }
+            }
+        }
+        throw new AssertionError("No record with key " + key + " on " + topic);
+    }
+
+    private static String header(ConsumerRecord<String, String> record, String name) {
+        Header header = record.headers().lastHeader(name);
+        return header == null ? null : new String(header.value(), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /** Reads booking.events from the start until an event of this type for this booking arrives. */

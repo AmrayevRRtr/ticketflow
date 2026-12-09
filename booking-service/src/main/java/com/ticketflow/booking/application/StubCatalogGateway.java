@@ -5,13 +5,16 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * TEMPORARY (phase 1): answers every quote as a PUBLISHED show in 30 days with every seat
- * AVAILABLE at 5 000 KZT. Phase 2 replaces it with the real catalog HTTP client.
+ * Test double for integration tests that do not run catalog-service (profile stub-catalog, see
+ * catalog.StubProfile): every quote is a PUBLISHED show in 30 days with every seat AVAILABLE at
+ * 5 000 KZT. Without that profile the real HttpCatalogGateway is used.
  */
 @Component
+@Profile("stub-catalog")
 class StubCatalogGateway implements CatalogGateway {
 
     static final long SEAT_PRICE_MINOR = 5_000;
