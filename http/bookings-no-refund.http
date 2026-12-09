@@ -1,0 +1,70 @@
+# Run the three login requests in bookings.http first. Use the default 24-hour refund window.
+@baseUrl = http://localhost:8080
+
+### Create a show starting in two hours
+< {% request.variables.set("nearStartsAt", new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()); %}
+POST {{baseUrl}}/api/v1/shows
+Authorization: Bearer {{organiserToken}}
+Content-Type: application/json
+
+{"title":"No-refund demo","city":"Almaty","startsAt":"{{nearStartsAt}}"}
+
+> {% client.global.set("nearShowId", response.body.id); %}
+
+### Generate a seat
+POST {{baseUrl}}/api/v1/shows/{{nearShowId}}/seats
+Authorization: Bearer {{organiserToken}}
+Content-Type: application/json
+
+{"rows":1,"seatsPerRow":1,"priceMinor":500000,"currency":"KZT"}
+
+> {% client.global.set("nearSeatId", response.body[0].id); %}
+
+### Publish the show
+POST {{baseUrl}}/api/v1/shows/{{nearShowId}}/publish
+Authorization: Bearer {{organiserToken}}
+
+### Book the seat with a successful payment
+POST {{baseUrl}}/api/v1/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{"showId":"{{nearShowId}}","seatIds":["{{nearSeatId}}"],"paymentToken":"tok_ok"}
+
+> {% client.global.set("nearBookingId", response.body.id); %}
+
+### Repeat until CONFIRMED before cancelling
+GET {{baseUrl}}/api/v1/bookings/{{nearBookingId}}
+Authorization: Bearer {{attendeeToken}}
+
+### Cancel as the owner (CANCELLED without a refund)
+POST {{baseUrl}}/api/v1/bookings/{{nearBookingId}}/cancel
+Authorization: Bearer {{attendeeToken}}
+
+> {%
+    client.test("booking cancelled without refund", function () {
+        client.assert(response.status === 200);
+        client.assert(response.body.status === "CANCELLED");
+        client.assert(response.body.refundEligible === false);
+    });
+%}
+
+### Repeat until the seat is AVAILABLE again
+GET {{baseUrl}}/api/v1/shows/{{nearShowId}}/seats?status=AVAILABLE
+Authorization: Bearer {{attendeeToken}}
+
+> {%
+    client.test("seat released", function () {
+        client.assert(response.body.some(seat => seat.id === client.global.get("nearSeatId")));
+    });
+%}
+
+### The captured payment remains SUCCEEDED
+GET {{baseUrl}}/api/v1/payments/by-booking/{{nearBookingId}}
+Authorization: Bearer {{attendeeToken}}
+
+> {%
+    client.test("payment is still succeeded", function () {
+        client.assert(response.body.status === "SUCCEEDED");
+    });
+%}

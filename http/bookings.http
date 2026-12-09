@@ -2,8 +2,7 @@
 # Run the requests from top to bottom. The saga is asynchronous: after a POST, wait a second and
 # GET the booking again. Diagrams: docs/flow.md. Watch the events with the console consumer from docs/kafka.md.
 @baseUrl = http://localhost:8080
-# Far enough in the future for a refund (more than REFUND_WINDOW_HOURS, default 24 h, ahead).
-@startsAt = 2027-12-18T19:00:00Z
+# The first show is created one week ahead for the refund scenario.
 
 ### 1. Log in as the seeded attendee
 POST {{baseUrl}}/api/v1/auth/login
@@ -30,6 +29,7 @@ Content-Type: application/json
 > {% client.global.set("adminToken", response.body.accessToken); %}
 
 ### 4. Organiser creates a show (DRAFT)
+< {% request.variables.set("startsAt", new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()); %}
 POST {{baseUrl}}/api/v1/shows
 Authorization: Bearer {{organiserToken}}
 Content-Type: application/json
@@ -98,7 +98,7 @@ Authorization: Bearer {{organiserToken}}
 
 ### 13. The owner cancels the CONFIRMED booking: 200, CANCELLED, refundEligible = true
 # (the show is far away). Catalog releases the seats (SOLD -> AVAILABLE), payment becomes REFUNDED.
-# Start booking-service with REFUND_WINDOW_HOURS=100000 to see refundEligible = false instead.
+# The default-window no-refund scenario is in bookings-no-refund.http.
 POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
 Authorization: Bearer {{attendeeToken}}
 X-Correlation-Id: demo-cancel

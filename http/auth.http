@@ -1,18 +1,23 @@
 @baseUrl = http://localhost:8080
-@email = auth-http-demo@example.test
 @password = LocalRegistration123!
 
-### Register a demo attendee (a second run returns 409)
+### Register a fresh demo attendee (201)
+< {% request.variables.set("newDemoEmail", "auth-http-demo-" + Date.now() + "@example.test"); %}
 POST {{baseUrl}}/api/v1/auth/register
 Content-Type: application/json
 
-{"email":"{{email}}","password":"{{password}}","displayName":"Auth demo"}
+{"email":"{{newDemoEmail}}","password":"{{password}}","displayName":"Auth demo"}
+
+> {%
+    client.test("registration succeeds", function () { client.assert(response.status === 201); });
+    if (response.status === 201) client.global.set("authDemoEmail", response.body.email);
+%}
 
 ### Log in as the attendee
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
 
-{"email":"{{email}}","password":"{{password}}"}
+{"email":"{{authDemoEmail}}","password":"{{password}}"}
 
 > {%
     client.test("login succeeds", function () { client.assert(response.status === 200); });
