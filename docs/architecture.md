@@ -1,40 +1,117 @@
 # TicketFlow architecture
 
-TicketFlow is an event ticketing system. Car sharing is the fallback domain if another team in the lab group has already chosen event ticketing.
+TicketFlow handles event ticketing through four bounded contexts. Each service owns its data and makes changes through its own application layer.
 
-## Bounded contexts
+## Bounded context map
 
 | Context | Owner | Responsibility | Aggregates |
 | --- | --- | --- | --- |
-| Identity | Rakhmatulin Dilshat | Users, roles, JWT and refresh tokens. The only token issuer. | User, LoginRecord, RefreshToken |
-| Catalog | Azimbay Zhanel | Shows and seat maps. Source of truth for prices and seat availability. | Show, Seat |
-| Booking | Bashar Darya | The core business process of booking seats for a show. | Booking, BookingItem |
-| Payment | Amrayev Ruslan | Simulated payments, attempts and refunds. | Payment, PaymentAttempt |
+| Identity | Rakhmatulin Dilshat | Users, roles, JWT access tokens and refresh tokens. | User, LoginRecord, RefreshToken |
+| Catalog | Azimbay Zhanel | Shows, seat maps, ticket prices and seat availability. | Show, Seat |
+| Booking | Bashar Darya | Reservations, their status and refund eligibility. | Booking, BookingItem |
+| Payment | Amrayev Ruslan | Simulated charges, attempts and refund records. | Payment, PaymentAttempt |
 
-Clients call the Spring Cloud Gateway, which checks the JWT and routes requests. Each service owns its PostgreSQL database. Booking requests a price and availability quote from Catalog over REST. Booking, Catalog and Payment communicate state changes through Kafka.
+```mermaid
+flowchart LR
+    Identity["Identity<br/>Users, roles and tokens"]
+    Catalog["Catalog<br/>Shows and seats"]
+    Booking["Booking<br/>Reservations"]
+    Payment["Payment<br/>Charges and refunds"]
 
-## Kafka events
+    Identity -.->|JWT claims| Catalog
+    Identity -.->|JWT claims| Booking
+    Identity -.->|JWT claims| Payment
+    Booking -->|REST quote| Catalog
+    Booking -->|Created, confirmed and cancelled| Catalog
+    Booking -->|Cancelled with refund eligibility| Payment
+    Catalog -->|Hold rejected| Booking
+    Catalog -->|Seats held| Payment
+    Payment -->|Charge succeeded or failed| Booking
+```
 
-| Topic | Key | Event types | Producer | Consumers |
-| --- | --- | --- | --- | --- |
-| `booking.events` | `bookingId` | BookingCreated, BookingConfirmed, BookingCancelled | Booking | Catalog, Payment |
-| `inventory.events` | `bookingId` | SeatsHeld, SeatsHoldRejected | Catalog | Payment, Booking |
-| `payment.events` | `bookingId` | PaymentSucceeded, PaymentFailed | Payment | Booking |
+The solid arrows show REST calls or Kafka event flow. The dotted arrows show where services validate the token claims that Identity issues.
 
-Each topic has a corresponding `.DLT` topic. Consumers retry processing three times before sending a failed record to the dead-letter topic. The [service contract](contract.md) defines which event types each consumer handles.
+## Component diagram
 
-On the success path, Booking creates the booking, Catalog holds the seats, Payment charges the customer, Booking confirms the booking, and Catalog marks the seats as sold. If Payment declines the charge, Booking cancels the booking and Catalog releases the seats. Use `tok_declined` to demonstrate this path. Booking rejects requests when the seats are unavailable.
+```mermaid
+flowchart TB
+    Client["API client or Swagger UI"]
 
-## Synchronous calls
+    subgraph Stack["Docker Compose network"]
+        Gateway["Reactive API gateway"]
+        Identity["identity-service"]
+        Catalog["catalog-service"]
+        Booking["booking-service"]
+        Payment["payment-service"]
+        Kafka["Kafka broker"]
+        Prometheus["Prometheus"]
 
-Booking calls Catalog at `GET /api/v1/shows/{id}/quote?seatIds=...` through a declarative HTTP interface on RestClient. The connect timeout is one second and the read timeout is two seconds. A Resilience4j circuit breaker returns HTTP 503 with a `Retry-After` header when the fallback is triggered.
+        subgraph Databases["PostgreSQL"]
+            IdentityDb[("identity_db")]
+            CatalogDb[("catalog_db")]
+            BookingDb[("booking_db")]
+            PaymentDb[("payment_db")]
+        end
 
-## Planned bonus items
+        Gateway --> Identity
+        Gateway --> Catalog
+        Gateway --> Booking
+        Gateway --> Payment
+        Identity --> IdentityDb
+        Catalog --> CatalogDb
+        Booking --> BookingDb
+        Payment --> PaymentDb
+        Booking -->|REST quote| Catalog
+        Booking --- Kafka
+        Catalog --- Kafka
+        Payment --- Kafka
+        Prometheus -.-> Gateway
+        Prometheus -.-> Identity
+        Prometheus -.-> Catalog
+        Prometheus -.-> Booking
+        Prometheus -.-> Payment
+    end
 
-Transactional outbox and idempotent consumers, refresh tokens, an audit aspect, GitHub Actions CI, an end-to-end test of the booking flow, and caching of show details.
+    Client -->|HTTP with Bearer JWT| Gateway
+```
 
-## Platform
+Maven builds `common`, `gateway` and the four business services. The servlet services share `ProblemDetail` handling and validate JWTs using the shared security configuration. The gateway validates protected requests, forwards `Authorization` and `X-Correlation-Id`, and aggregates the four OpenAPI specifications.
 
-Maven builds a shared `common` library, the reactive `gateway`, and the four Spring Boot services. The services use the servlet-only error advice from `common`. The gateway sets and forwards `X-Correlation-Id`, and it collects each service's OpenAPI document for Swagger UI.
+Compose starts PostgreSQL and Kafka before the business services. The services' readiness probes include their database connections, and the gateway waits for all four services. Prometheus scrapes the gateway, the business services and its own metrics endpoint.
 
-Compose starts PostgreSQL and Kafka before the business services. Their readiness probes include their own database connection. The gateway waits for the four services, and Prometheus scrapes the gateway, the four services, and its own metrics endpoint.
+## Booking, payment and compensation
+
+1. Booking requests a Catalog quote with the caller's Bearer token and correlation ID. It writes the PENDING booking and `BookingCreated` outbox row in one database transaction.
+2. Catalog holds all requested seats in a transaction and publishes `SeatsHeld` or `SeatsHoldRejected`. A rejection takes the booking to REJECTED.
+3. Payment charges the amount carried by `SeatsHeld`. On success, Booking becomes CONFIRMED and publishes `BookingConfirmed`, which makes Catalog mark the held seats SOLD.
+4. On a declined payment, Booking becomes CANCELLED with reason `PAYMENT_FAILED` and sends `BookingCancelled` with `refundEligible: false`. Catalog releases the HELD seats.
+
+The owner or an admin can cancel a confirmed booking before the show starts. Catalog releases the SOLD seats on `BookingCancelled` with reason `USER_REQUEST`, regardless of refund eligibility. Booking sets `refundEligible` when the show is at least `REFUND_WINDOW_HOURS` away, including the exact threshold. The default is 24 hours. An eligible cancellation records a full, simulated refund and the payment becomes REFUNDED. A cancellation closer to the show leaves the payment SUCCEEDED. Booking returns 409 for a PENDING booking or once the show starts. See the [sequence diagrams](flow.md) and [service contract](contract.md).
+
+## Synchronous quotes and Kafka delivery
+
+Booking calls `GET /api/v1/shows/{id}/quote?seatIds=...` using a declarative HTTP interface on RestClient. It uses a one-second connect timeout, a two-second read timeout and a Resilience4j circuit breaker with a 503 response and `Retry-After` when the dependency is unavailable.
+
+| Topic | Producer | Consumers and events |
+| --- | --- | --- |
+| `booking.events` | Booking | Catalog receives `BookingCreated`, `BookingConfirmed` and `BookingCancelled`. Payment receives `BookingCancelled`. |
+| `inventory.events` | Catalog | Payment receives `SeatsHeld`. Booking receives `SeatsHoldRejected`. |
+| `payment.events` | Payment | Booking receives `PaymentSucceeded` and `PaymentFailed`. |
+
+`bookingId` is the Kafka key, which preserves the order of a booking's records within a topic partition. The outbox relay publishes Booking's stored events after commit. Consumers use their local `processed_messages` table and domain state checks to handle repeated delivery. Consumer failures are retried three times at one-second intervals. Records that exhaust retries and records with malformed JSON go to the topic's `.DLT`. [Kafka guide](kafka.md)
+
+Catalog caches show details by show ID in Caffeine. The default TTL is five minutes and the maximum size is 1,000 entries. Set `ticketflow.catalog.show-cache.ttl` and `ticketflow.catalog.show-cache.maximum-size` to tune these limits. Updating, publishing or deleting a show evicts its cached entry. Seat lists and quotes query current seat state.
+
+## Glossary
+
+| Term | Meaning |
+| --- | --- |
+| Show | A scheduled event with a start time, organiser and seat map. |
+| Seat | One priced place in a show's seat map, with status AVAILABLE, HELD or SOLD. |
+| Hold | A temporary reservation of a seat for a booking while payment is pending. |
+| Quote | Catalog's snapshot of selected seats, their statuses and the total in minor currency units. |
+| Booking | An attendee's reservation of selected seats for one show. |
+| Payment | The simulated charge for a booking, with attempts and an optional refund record. |
+| Organiser | A user with the ORGANISER role who manages their own shows. |
+| Attendee | A user with the ATTENDEE role who can book seats. |
+| Compensation | A follow-up action that releases seats after a failed payment or cancellation and records a refund when eligible. |

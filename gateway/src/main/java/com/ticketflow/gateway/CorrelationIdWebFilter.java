@@ -1,7 +1,8 @@
 package com.ticketflow.gateway;
 
 import java.util.UUID;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -17,6 +18,8 @@ class CorrelationIdWebFilter implements WebFilter {
 
     static final String HEADER_NAME = "X-Correlation-Id";
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(CorrelationIdWebFilter.class);
+
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String incomingId = exchange.getRequest().getHeaders().getFirst(HEADER_NAME);
@@ -29,6 +32,12 @@ class CorrelationIdWebFilter implements WebFilter {
         // A proxied response can also supply this header. Send the gateway's value once.
         exchange.getResponse().beforeCommit(() -> {
             exchange.getResponse().getHeaders().set(HEADER_NAME, correlationId);
+            String path = exchange.getRequest().getPath().pathWithinApplication().value();
+            if (!path.startsWith("/actuator")) {
+                var status = exchange.getResponse().getStatusCode();
+                LOGGER.atInfo().addKeyValue("correlationId", correlationId)
+                        .log("{} {} -> {}", exchange.getRequest().getMethod(), path, status == null ? 200 : status.value());
+            }
             return Mono.empty();
         });
 

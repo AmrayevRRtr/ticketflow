@@ -1,6 +1,8 @@
-# ADR 0001 — TicketFlow libraries
+# ADR 0001 - TicketFlow libraries
 
-**Status** — Proposed
+## Status
+
+Accepted
 
 ## Context
 
@@ -24,6 +26,7 @@ Use Spring Boot 3.5.15 with Spring Cloud 2025.0.3, which is based on that Boot r
 | Micrometer Prometheus | Expose application and JVM metrics to Prometheus through Actuator. |
 | JUnit 5 and Mockito | Run tests and isolate application collaborators through the Boot test starter. |
 
-Resilience4j, Testcontainers and Caffeine are reserved for the phases that use them. Module POMs declare their dependencies when required.
+The parent manages shared versions. Each runnable module declares the dependencies it uses.
 
-[Spring Cloud 2025.0.3 release notes](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/) · [springdoc-openapi compatibility matrix](https://springdoc.org/v2/faq.html)
+- [Spring Cloud 2025.0.3 release notes](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/)
+- [springdoc-openapi compatibility matrix](https://springdoc.org/v2/faq.html)
