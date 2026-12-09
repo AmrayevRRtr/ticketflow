@@ -1,0 +1,16 @@
+# Run with compose.debug.yml for the loopback Prometheus port.
+# Kafka DLT commands and run order are in docs/demo-script.md.
+@gateway = http://localhost:8080
+@prometheus = http://localhost:9090
+
+### Gateway is ready (200, status UP)
+GET {{gateway}}/actuator/health/readiness
+
+### Check scrape target health
+GET {{prometheus}}/api/v1/targets?state=active
+
+### Payment totals by result after the booking scenarios
+GET {{prometheus}}/api/v1/query?query=sum%20by%20%28result%29%20%28payments_processed_total%29
+
+### Confirm the booking metric is visible
+GET {{prometheus}}/api/v1/query?query=bookings_total

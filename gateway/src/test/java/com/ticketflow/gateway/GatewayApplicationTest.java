@@ -8,6 +8,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -141,6 +143,22 @@ class GatewayApplicationTest {
                 .headers(headers -> headers.setBearerAuth(accessToken()))
                 .exchange().expectStatus().isNotFound()
                 .expectHeader().exists(CORRELATION_HEADER)
+                .expectHeader().doesNotExist(DOWNSTREAM_PATH_HEADER);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"register", "login", "refresh"})
+    void routesPublicAuthenticationPostsWithoutAToken(String operation) {
+        String path = "/api/v1/auth/" + operation;
+        client.post().uri(path)
+                .exchange().expectStatus().isOk()
+                .expectHeader().valueEquals(DOWNSTREAM_PATH_HEADER, path);
+    }
+
+    @Test
+    void logoutStillRequiresAToken() {
+        client.post().uri("/api/v1/auth/logout")
+                .exchange().expectStatus().isUnauthorized()
                 .expectHeader().doesNotExist(DOWNSTREAM_PATH_HEADER);
     }
 
