@@ -1,10 +1,11 @@
-# Booking endpoints through the gateway (walking skeleton, phase 1).
-# The catalog quote is still a stub, so any showId and seatIds work: every show is PUBLISHED and
-# every seat AVAILABLE at 5 000 KZT. Watch the event with the console consumer from docs/kafka.md.
+# Booking demo through the gateway on the real stack (docker compose up).
+# Run the requests from top to bottom. The saga is asynchronous: after a POST, wait a second and
+# GET the booking again. Diagrams: docs/flow.md. Watch the events with the console consumer from docs/kafka.md.
 @baseUrl = http://localhost:8080
-@showId = 11111111-1111-1111-1111-111111111111
+# Far enough in the future for a refund (more than REFUND_WINDOW_HOURS, default 24 h, ahead).
+@startsAt = 2027-12-18T19:00:00Z
 
-### Log in as the seeded attendee
+### 1. Log in as the seeded attendee
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
 
@@ -12,7 +13,7 @@ Content-Type: application/json
 
 > {% client.global.set("attendeeToken", response.body.accessToken); %}
 
-### Log in as the seeded organiser (not the owner of the booking)
+### 2. Log in as the seeded organiser (also "someone else" for the 403 check)
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
 
@@ -20,7 +21,7 @@ Content-Type: application/json
 
 > {% client.global.set("organiserToken", response.body.accessToken); %}
 
-### Log in as the seeded admin
+### 3. Log in as the seeded admin
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
 
@@ -28,54 +29,135 @@ Content-Type: application/json
 
 > {% client.global.set("adminToken", response.body.accessToken); %}
 
-### Book two seats (201 + Location, status PENDING; BookingCreated goes to booking.events)
+### 4. Organiser creates a show (DRAFT)
+POST {{baseUrl}}/api/v1/shows
+Authorization: Bearer {{organiserToken}}
+Content-Type: application/json
+
+{"title":"Booking demo","city":"Almaty","startsAt":"{{startsAt}}"}
+
+> {% client.global.set("showId", response.body.id); %}
+
+### 5. Organiser generates 2 rows x 3 seats at 5 000 KZT
+POST {{baseUrl}}/api/v1/shows/{{showId}}/seats
+Authorization: Bearer {{organiserToken}}
+Content-Type: application/json
+
+{"rows":2,"seatsPerRow":3,"priceMinor":500000,"currency":"KZT"}
+
+> {%
+    client.global.set("seat1", response.body[0].id);
+    client.global.set("seat2", response.body[1].id);
+    client.global.set("seat3", response.body[2].id);
+    client.global.set("seat4", response.body[3].id);
+%}
+
+### 6. Organiser publishes the show
+POST {{baseUrl}}/api/v1/shows/{{showId}}/publish
+Authorization: Bearer {{organiserToken}}
+
+### ---------- Success path ----------
+
+### 7. Book two seats with a good card (201 + Location, status PENDING)
 POST {{baseUrl}}/api/v1/bookings
 Authorization: Bearer {{attendeeToken}}
 Content-Type: application/json
-X-Correlation-Id: demo-booking-1
+X-Correlation-Id: demo-success
 
-{"showId":"{{showId}}","seatIds":["22222222-2222-2222-2222-222222222201","22222222-2222-2222-2222-222222222202"],"paymentToken":"tok_ok"}
+{"showId":"{{showId}}","seatIds":["{{seat1}}","{{seat2}}"],"paymentToken":"tok_ok"}
 
 > {%
     client.test("booking created", function () { client.assert(response.status === 201); });
     client.global.set("bookingId", response.body.id);
 %}
 
-### Get the booking (owner)
+### 8. About a second later: CONFIRMED (seats HELD -> SOLD, payment SUCCEEDED)
 GET {{baseUrl}}/api/v1/bookings/{{bookingId}}
 Authorization: Bearer {{attendeeToken}}
 
-### The seats of the booking
+### 9. The seats of the booking
 GET {{baseUrl}}/api/v1/bookings/{{bookingId}}/items
 Authorization: Bearer {{attendeeToken}}
 
-### Someone else's booking (403)
+### 10. Someone else's booking (403 ProblemDetail)
 GET {{baseUrl}}/api/v1/bookings/{{bookingId}}
 Authorization: Bearer {{organiserToken}}
 
-### My bookings, newest first (summaries without items)
-GET {{baseUrl}}/api/v1/bookings?status=PENDING&showId={{showId}}&page=0&size=20
-Authorization: Bearer {{attendeeToken}}
-
-### Cancel while PENDING (409: only CONFIRMED can be cancelled while the saga runs)
-POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
-Authorization: Bearer {{attendeeToken}}
-
-### Wait until the booking is CONFIRMED (payment with tok_ok), then cancel it.
-# 200 with refundEligible = true when the show starts in at least REFUND_WINDOW_HOURS (default 24) hours,
-# otherwise refundEligible = false (seats are still released, the payment stays SUCCEEDED).
-POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
-Authorization: Bearer {{attendeeToken}}
-
-> {% client.test("cancel answers refundEligible", function () { client.assert(response.body.refundEligible !== undefined); }); %}
-
-### Seven seats (400 validation error)
+### 11. The same seats again (409: they are SOLD now)
 POST {{baseUrl}}/api/v1/bookings
 Authorization: Bearer {{attendeeToken}}
 Content-Type: application/json
 
-{"showId":"{{showId}}","seatIds":["22222222-2222-2222-2222-222222222201","22222222-2222-2222-2222-222222222202","22222222-2222-2222-2222-222222222203","22222222-2222-2222-2222-222222222204","22222222-2222-2222-2222-222222222205","22222222-2222-2222-2222-222222222206","22222222-2222-2222-2222-222222222207"],"paymentToken":"tok_ok"}
+{"showId":"{{showId}}","seatIds":["{{seat1}}"],"paymentToken":"tok_ok"}
 
-### Counts per status (ADMIN)
+### ---------- User cancel with refund ----------
+
+### 12. Someone else cancels (403)
+POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{organiserToken}}
+
+### 13. The owner cancels the CONFIRMED booking: 200, CANCELLED, refundEligible = true
+# (the show is far away). Catalog releases the seats (SOLD -> AVAILABLE), payment becomes REFUNDED.
+# Start booking-service with REFUND_WINDOW_HOURS=100000 to see refundEligible = false instead.
+POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{attendeeToken}}
+X-Correlation-Id: demo-cancel
+
+> {% client.test("refund decided", function () { client.assert(response.body.refundEligible === true); }); %}
+
+### 14. The payment of the cancelled booking (REFUNDED)
+GET {{baseUrl}}/api/v1/payments/by-booking/{{bookingId}}
+Authorization: Bearer {{attendeeToken}}
+
+### 15. Cancel again (409: only a CONFIRMED booking can be cancelled)
+POST {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{attendeeToken}}
+
+### ---------- Payment failure (compensation) ----------
+
+### 16. Book with a card that is always declined (201 PENDING)
+POST {{baseUrl}}/api/v1/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+X-Correlation-Id: demo-declined
+
+{"showId":"{{showId}}","seatIds":["{{seat3}}","{{seat4}}"],"paymentToken":"tok_declined"}
+
+> {% client.global.set("declinedBookingId", response.body.id); %}
+
+### 17. About a second later: CANCELLED, cancelReason PAYMENT_FAILED, refundEligible false.
+# Catalog released the HELD seats: they are AVAILABLE again (request 18).
+GET {{baseUrl}}/api/v1/bookings/{{declinedBookingId}}
+Authorization: Bearer {{attendeeToken}}
+
+### 18. The seats of the show (seat3 and seat4 AVAILABLE again)
+GET {{baseUrl}}/api/v1/shows/{{showId}}/seats
+Authorization: Bearer {{attendeeToken}}
+
+### ---------- Catalog down (circuit breaker) ----------
+
+### 19. Run `docker compose stop catalog-service`, then book: 503 ProblemDetail with Retry-After: 10.
+# After 3 failed calls the breaker "catalog" is OPEN and answers 503 at once. Bring catalog back
+# with `docker compose start catalog-service`; after 10 s the breaker lets calls through again.
+POST {{baseUrl}}/api/v1/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{"showId":"{{showId}}","seatIds":["{{seat3}}"],"paymentToken":"tok_ok"}
+
+### ---------- Lists, validation, admin ----------
+
+### 20. My bookings of this show, newest first (summaries without items)
+GET {{baseUrl}}/api/v1/bookings?showId={{showId}}&page=0&size=20
+Authorization: Bearer {{attendeeToken}}
+
+### 21. Seven seats (400 validation error)
+POST {{baseUrl}}/api/v1/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{"showId":"{{showId}}","seatIds":["{{seat1}}","{{seat2}}","{{seat3}}","{{seat4}}","22222222-2222-2222-2222-222222222205","22222222-2222-2222-2222-222222222206","22222222-2222-2222-2222-222222222207"],"paymentToken":"tok_ok"}
+
+### 22. Counts per status (ADMIN)
 GET {{baseUrl}}/api/v1/bookings/stats
 Authorization: Bearer {{adminToken}}
