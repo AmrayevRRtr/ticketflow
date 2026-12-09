@@ -11,6 +11,7 @@ eventPublisher.publish(new SeatsHeld(UUID.randomUUID(), Instant.now(), bookingId
         seatIds, totalMinor, currency, paymentToken));   // topic inventory.events, key bookingId
 ```
 
+- **Outbox (booking-service).** Booking does not call `EventPublisher` from its use cases: it writes the event to `outbox_events` in the booking transaction, and `OutboxRelay` sends it within about 0.5 s, also after a Kafka outage (ADR-0004). Delivery is at least once, so consume idempotently (below).
 - **Consume** (one listener per topic, take the topic interface, switch on the record type; ignore events you do not handle):
 
 ```java
