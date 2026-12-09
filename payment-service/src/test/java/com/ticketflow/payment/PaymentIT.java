@@ -103,9 +103,9 @@ class PaymentIT {
     void flywayHasCreatedThePaymentTables() {
         Integer tables = database.queryForObject("""
                 select count(*) from information_schema.tables
-                where table_name in ('flyway_schema_history', 'payments', 'payment_attempts')
+                where table_name in ('flyway_schema_history', 'payments', 'payment_attempts', 'processed_messages')
                 """, Integer.class);
-        assertThat(tables).isEqualTo(3);
+        assertThat(tables).isEqualTo(4);
     }
 
     @Test
@@ -145,6 +145,7 @@ class PaymentIT {
         assertThat(status(bookingId)).isEqualTo("REFUNDED");
         assertThat(database.queryForObject("select version from payments where booking_id = ?", Long.class, bookingId))
                 .as("one update after the insert").isEqualTo(1L);
+        assertThat(processedRows(cancel.messageId())).isEqualTo(1L);
     }
 
     @Test
@@ -188,6 +189,7 @@ class PaymentIT {
         List<String> results = eventsFor(Topics.PAYMENT_EVENTS, bookingId, 2);
         assertThat(results).hasSize(2);
         assertThat(messageId(results.get(0))).isEqualTo(messageId(results.get(1)));
+        assertThat(processedRows(event.messageId())).isEqualTo(1L);
         assertThat(database.queryForObject("select count(*) from payments where booking_id = ?", Long.class, bookingId))
                 .isEqualTo(1L);
     }
@@ -251,8 +253,8 @@ class PaymentIT {
         UUID bookingId = UUID.randomUUID();
         var command = new ChargeCommand(bookingId, UUID.randomUUID(), new Money(5_000, "KZT"), "tok_ok");
 
-        Payment first = payments.charge(command);
-        Payment second = payments.charge(command);
+        Payment first = payments.charge(UUID.randomUUID(), command);
+        Payment second = payments.charge(UUID.randomUUID(), command);
 
         assertThat(second.getId()).isEqualTo(first.getId());
         assertThat(database.queryForObject("select count(*) from payments where booking_id = ?", Long.class, bookingId))
@@ -324,6 +326,13 @@ class PaymentIT {
                 List.of(), reason, refundEligible);
     }
 
+    /** Rows the IdempotentHandler wrote for this message (one, however often it arrived). */
+    private long processedRows(UUID messageId) {
+        return database.queryForObject(
+                "select count(*) from processed_messages where message_id = ? and consumer = 'payment-service'",
+                Long.class, messageId);
+    }
+
     private String status(UUID bookingId) {
         return database.queryForObject("select status from payments where booking_id = ?", String.class, bookingId);
     }
@@ -373,7 +382,7 @@ class PaymentIT {
     }
 
     private Payment charge(UUID owner, String token) {
-        return payments.charge(new ChargeCommand(UUID.randomUUID(), owner, new Money(12_500, "KZT"), token));
+        return payments.charge(UUID.randomUUID(), new ChargeCommand(UUID.randomUUID(), owner, new Money(12_500, "KZT"), token));
     }
 
     private JsonNode send(HttpMethod method, String path, String token, Object body, int expectedStatus) {
