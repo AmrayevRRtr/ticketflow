@@ -24,7 +24,34 @@ void on(BookingEvent event) {
 }
 ```
 
-- **Rules.** Make handlers idempotent (an event may arrive twice); throw to trigger a retry, do not catch and swallow. Watch a topic: `docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic booking.events --from-beginning --property print.key=true --property print.headers=true`.
+- **Rules.** Make handlers idempotent (an event may arrive twice, see below); throw to trigger a retry, do not catch and swallow. Watch a topic: `docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic booking.events --from-beginning --property print.key=true --property print.headers=true`.
+
+## Idempotent consumers
+
+Kafka delivers at least once: after a rebalance or a crash before the offset commit, a listener sees the same message again. `common.kafka.IdempotentHandler` (registered automatically in every service with a `JdbcTemplate`) runs a handler at most once per `(messageId, consumer)`:
+
+1. Add the table to your own Flyway migrations (each service has its own copy, booking-service uses `V3__processed_messages.sql`):
+
+```sql
+create table processed_messages (
+    message_id   uuid        not null,
+    consumer     varchar(64) not null,
+    processed_at timestamptz not null default now(),
+    primary key (message_id, consumer)
+);
+```
+
+2. Call it from a `@Transactional` application method (it refuses to run without a transaction), with your consumer group as the consumer name:
+
+```java
+@Transactional
+public void sell(BookingConfirmed event) {
+    idempotency.runOnce(event.messageId(), "catalog-service", () -> markSold(event));
+}
+```
+
+- The row is inserted with `on conflict do nothing` in the same transaction as your change. A duplicate inserts 0 rows and the handler is skipped; a handler that throws rolls the row back too, so the retry and the DLT work as before.
+- Keep your status checks as a second line of defence: two different messages can still describe the same fact.
 
 ## Dead-letter demo
 
