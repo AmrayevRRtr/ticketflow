@@ -44,7 +44,7 @@ public class PaymentEventListener {
             return;
         }
         // The charge commits first. If publishing fails, the retry finds the stored payment and publishes again.
-        Payment payment = payments.charge(mapper.toCommand(seatsHeld));
+        Payment payment = payments.charge(seatsHeld.messageId(), mapper.toCommand(seatsHeld));
         var result = payment.getStatus() == PaymentStatus.SUCCEEDED
                 ? mapper.toSucceeded(payment) : mapper.toFailed(payment);
         publisher.publish(result).get();
@@ -55,8 +55,8 @@ public class PaymentEventListener {
     @KafkaListener(topics = Topics.BOOKING_EVENTS, groupId = GROUP)
     public void onBookingEvent(BookingEvent event) {
         if (event instanceof BookingCancelled cancelled) {
-            payments.refundCancelledBooking(cancelled.bookingId(), "Booking cancelled: " + cancelled.reason(),
-                    cancelled.refundEligible());
+            payments.refundCancelledBooking(cancelled.messageId(), cancelled.bookingId(),
+                    "Booking cancelled: " + cancelled.reason(), cancelled.refundEligible());
         }
     }
 }
