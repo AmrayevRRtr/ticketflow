@@ -15,11 +15,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 
-/**
- * The real CatalogGateway (contract section 7): calls catalog through the circuit breaker named
- * catalog. Fallback: when the breaker is open, or the call fails (timeout, connection refused, 5xx),
- * the caller gets DependencyUnavailableException, which common.error answers as 503 + Retry-After.
- */
+/** Any failure or an open breaker becomes DependencyUnavailableException, which common.error answers with 503 and Retry-After. */
 @Component
 @Profile("!" + StubProfile.NAME)
 class HttpCatalogGateway implements CatalogGateway {

@@ -10,10 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, UUID> {
 
-    /**
-     * Locks the oldest unpublished rows until the end of the transaction. SKIP LOCKED makes a second
-     * relay (another instance) take other rows instead of waiting or sending the same ones.
-     */
+    /** SKIP LOCKED makes a second relay instance take other rows instead of waiting or sending the same ones. */
     @Query(value = """
             select * from outbox_events
             where published_at is null

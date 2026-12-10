@@ -35,10 +35,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 
-/**
- * Walking skeleton of booking-service on real PostgreSQL and Kafka: POST /bookings stores a
- * PENDING booking and BookingCreated appears on booking.events with key = bookingId.
- */
+/** POST /bookings stores a PENDING booking and BookingCreated appears on booking.events with key = bookingId. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         // Cached contexts close at JVM exit, after the containers stopped: a running OutboxRelay
         // must give up on the dead database quickly instead of the default 30 s.
@@ -135,7 +132,6 @@ class BookingIT {
         return http.exchange(path, HttpMethod.GET, new HttpEntity<>(headers(user, role)), String.class);
     }
 
-    /** Reads booking.events from the start until the record of this booking arrives (15 s deadline). */
     private static ConsumerRecord<String, String> awaitEvent(UUID bookingId) {
         Map<String, Object> config = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),

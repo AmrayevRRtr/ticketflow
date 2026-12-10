@@ -9,7 +9,6 @@ import org.mapstruct.Mapping;
 import org.mapstruct.MappingConstants;
 import org.mapstruct.MappingTarget;
 
-/** MapStruct mapper between the Booking aggregate and its JPA entities. */
 @Mapper(componentModel = MappingConstants.ComponentModel.SPRING, imports = Money.class)
 interface BookingEntityMapper {
 
@@ -36,7 +35,7 @@ interface BookingEntityMapper {
     @Mapping(target = "price", expression = "java(new Money(entity.getPriceMinor(), entity.getCurrency()))")
     BookingItem toDomain(BookingItemEntity entity);
 
-    /** Copies the fields that can change after creation (status, reason, refundEligible, updatedAt) to a loaded entity. */
+    /** Copies only the fields that can change after creation. */
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "userId", ignore = true)
     @Mapping(target = "showId", ignore = true)

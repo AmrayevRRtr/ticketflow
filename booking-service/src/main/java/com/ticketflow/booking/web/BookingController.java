@@ -37,7 +37,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-/** The six booking endpoints of contract section 4. Ownership is checked in BookingService. */
+/** Ownership is checked in BookingService, not here. */
 @RestController
 @RequestMapping("/api/v1/bookings")
 @Tag(name = "Bookings")

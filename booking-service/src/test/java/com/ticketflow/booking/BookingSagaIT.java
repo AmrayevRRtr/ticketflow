@@ -53,11 +53,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 
-/**
- * The whole saga listener of booking-service on real PostgreSQL and Kafka: payment and inventory
- * events move a PENDING booking, the follow-up event appears on booking.events, and a late event
- * for a booking that already left PENDING is ignored.
- */
+/** The saga listener on real PostgreSQL and Kafka: status changes, late events, duplicates and the DLT. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         // Cached contexts close at JVM exit, after the containers stopped: a running OutboxRelay
         // must give up on the dead database quickly instead of the default 30 s.
@@ -276,7 +272,6 @@ class BookingSagaIT {
         throw new AssertionError("booking-service did not consume " + sent);
     }
 
-    /** Reads a topic from the start until a record with this key arrives. */
     private static ConsumerRecord<String, String> awaitRecord(String topic, String key) {
         Map<String, Object> config = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
@@ -301,7 +296,6 @@ class BookingSagaIT {
         return header == null ? null : new String(header.value(), java.nio.charset.StandardCharsets.UTF_8);
     }
 
-    /** Reads booking.events from the start until an event of this type for this booking arrives. */
     private JsonNode awaitEvent(UUID bookingId, String eventType) throws Exception {
         Map<String, Object> config = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),

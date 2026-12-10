@@ -17,11 +17,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Sends the transactional outbox to Kafka (ADR-0004). Every run locks the oldest unpublished rows
- * (FOR UPDATE SKIP LOCKED), sends them one by one in order and marks the sent ones as published.
- * If Kafka fails, the run stops at that row: it and the rows after it stay in the outbox and the
- * next run tries again, so the order per booking is kept. A row sent but not marked (crash
- * between the two) is sent again: delivery is at least once and consumers are idempotent.
+ * Sends outbox rows to Kafka in order (ADR-0004). A failed send stops the run so the order per booking
+ * is kept; a crash between send and mark sends a row again, so consumers must be idempotent.
  */
 @Component
 public class OutboxRelay {
@@ -55,10 +52,7 @@ public class OutboxRelay {
         }
     }
 
-    /**
-     * Waits for the broker's acknowledgement; the producer timeouts bound the wait. The stored
-     * correlation id goes into the MDC, so EventPublisher puts it into the Kafka header.
-     */
+    /** The producer timeouts bound the wait; the stored correlation id goes into the MDC for the Kafka header. */
     private boolean send(OutboxMessage message) {
         try (MDC.MDCCloseable ignored = message.correlationId() == null ? null
                 : MDC.putCloseable(CorrelationId.MDC_KEY, message.correlationId())) {

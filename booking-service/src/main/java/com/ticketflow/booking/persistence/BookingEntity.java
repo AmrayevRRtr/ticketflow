@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** Table bookings. Used only inside the persistence package; BookingStore returns domain objects. */
+/** Used only inside the persistence package; BookingStore returns domain objects. */
 @Entity
 @Table(name = "bookings")
 public class BookingEntity {

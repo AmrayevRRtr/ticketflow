@@ -8,10 +8,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.service.annotation.GetExchange;
 import org.springframework.web.service.annotation.HttpExchange;
 
-/**
- * Spring HTTP interface for catalog-service. Spring generates the implementation on top of a
- * RestClient (see CatalogClientConfiguration). The JSON of the quote matches ShowQuote field by field.
- */
+/** Spring generates the implementation on a RestClient; the quote JSON maps field by field to ShowQuote. */
 @HttpExchange("/api/v1/shows")
 public interface CatalogClient {
 

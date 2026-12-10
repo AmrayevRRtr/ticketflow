@@ -33,14 +33,14 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Booking use cases. Transactions start here; rules live in the Booking aggregate. */
+/** Transactions start here; business rules live in the Booking aggregate. */
 @Service
 public class BookingService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(BookingService.class);
     static final Instant SEARCH_START = Instant.EPOCH;
     static final Instant SEARCH_END = Instant.parse("9999-12-31T00:00:00Z");
-    /** Name of this service in processed_messages (same as its Kafka consumer group). */
+    /** Same as the Kafka consumer group. */
     public static final String CONSUMER = "booking-service";
 
     private final BookingStore store;
@@ -64,10 +64,7 @@ public class BookingService {
                 .register(meterRegistry);
     }
 
-    /**
-     * Asks catalog for a quote, stores a PENDING booking and writes BookingCreated to the outbox in
-     * the same transaction (OutboxRelay sends it to Kafka). 409 if the show is not PUBLISHED or a seat is not AVAILABLE.
-     */
+    /** BookingCreated goes to the outbox in the same transaction. 409 if the show is not PUBLISHED or a seat is not AVAILABLE. */
     @Transactional
     public Booking create(CreateBookingCommand command, CurrentUser actor) {
         ShowQuote quote = catalog.quote(command.showId(), command.seatIds());
@@ -107,10 +104,7 @@ public class BookingService {
                 to == null ? SEARCH_END : to, pageable);
     }
 
-    /**
-     * The owner (or ADMIN) cancels a CONFIRMED booking before the show. Catalog always releases the
-     * seats; payment refunds only if the booking says refundEligible (show at least the refund window away).
-     */
+    /** The seats are always released; payment refunds only when refundEligible is true (contract v1.5). */
     @Audited("BOOKING_CANCELLED")
     @Transactional
     public Booking cancel(UUID id, CurrentUser actor) {
@@ -126,7 +120,7 @@ public class BookingService {
         return booking;
     }
 
-    /** PaymentSucceeded: PENDING -> CONFIRMED and BookingConfirmed (catalog marks the seats SOLD). */
+    /** BookingConfirmed lets catalog mark the seats SOLD. */
     @Transactional
     public void confirmAfterPayment(UUID messageId, UUID bookingId) {
         idempotency.runOnce(messageId, CONSUMER, () -> confirm(bookingId));
@@ -143,7 +137,7 @@ public class BookingService {
         outbox.add(BookingEvents.confirmed(booking, now));
     }
 
-    /** PaymentFailed (compensation): PENDING -> CANCELLED (PAYMENT_FAILED) and BookingCancelled (catalog releases). */
+    /** Compensation: BookingCancelled makes catalog release the HELD seats. */
     @Transactional
     public void cancelAfterFailedPayment(UUID messageId, UUID bookingId) {
         idempotency.runOnce(messageId, CONSUMER, () -> cancelAfterPaymentFailure(bookingId));
@@ -160,7 +154,7 @@ public class BookingService {
         outbox.add(BookingEvents.cancelled(booking, now));
     }
 
-    /** SeatsHoldRejected: PENDING -> REJECTED. Nothing was held or charged, so no event is needed. */
+    /** Nothing was held or charged, so no event is needed. */
     @Transactional
     public void rejectAfterFailedHold(UUID messageId, UUID bookingId) {
         idempotency.runOnce(messageId, CONSUMER, () -> reject(bookingId));
@@ -176,9 +170,8 @@ public class BookingService {
     }
 
     /**
-     * Second line of defence after processed_messages: saga events only move a PENDING booking. A
-     * booking that already left PENDING means a different message about the same booking was
-     * handled before, or this one arrived late: it is logged and ignored.
+     * Second line of defence after processed_messages: a different message about the same booking,
+     * or a late one, finds the booking no longer PENDING and is logged and ignored.
      */
     private static boolean ignoredBecauseNotPending(Booking booking, String eventName) {
         if (booking.getStatus() == BookingStatus.PENDING) {
@@ -188,7 +181,7 @@ public class BookingService {
         return true;
     }
 
-    /** Counts per status, with 0 for statuses that have no bookings. */
+    /** Statuses without bookings get 0. */
     @Transactional(readOnly = true)
     public List<StatusCount> stats() {
         Map<BookingStatus, Long> counts = new EnumMap<>(BookingStatus.class);
@@ -199,7 +192,7 @@ public class BookingService {
         return counts.entrySet().stream().map(entry -> new StatusCount(entry.getKey(), entry.getValue())).toList();
     }
 
-    /** Builds the items in the requested order; every seat must be in the quote and AVAILABLE. */
+    /** Keeps the requested order; every seat must be in the quote and AVAILABLE. */
     private static List<BookingItem> items(List<UUID> seatIds, ShowQuote quote) {
         Map<UUID, ShowQuote.SeatQuote> quoted = quote.seats().stream()
                 .collect(Collectors.toMap(ShowQuote.SeatQuote::seatId, Function.identity(), (first, second) -> first));

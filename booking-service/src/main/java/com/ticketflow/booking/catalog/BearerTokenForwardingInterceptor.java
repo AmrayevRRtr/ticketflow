@@ -9,11 +9,7 @@ import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
-/**
- * Sends the caller's own JWT to catalog-service, so catalog checks the same user and roles
- * (every service validates the token again, contract section 3). X-Correlation-Id is added by the
- * shared CorrelationIdRestClientInterceptor of common.logging on every RestClient.Builder.
- */
+/** Forwards the caller's JWT so catalog checks the same user and roles (contract section 3). */
 class BearerTokenForwardingInterceptor implements ClientHttpRequestInterceptor {
 
     @Override

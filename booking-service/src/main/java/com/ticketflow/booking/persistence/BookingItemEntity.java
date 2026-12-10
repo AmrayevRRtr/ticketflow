@@ -11,7 +11,6 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.util.UUID;
 
-/** Table booking_items: one seat of a booking (many-to-one to bookings). */
 @Entity
 @Table(name = "booking_items")
 public class BookingItemEntity {

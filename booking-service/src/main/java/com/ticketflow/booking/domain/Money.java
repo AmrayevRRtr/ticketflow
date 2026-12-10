@@ -2,7 +2,7 @@ package com.ticketflow.booking.domain;
 
 import java.util.Objects;
 
-/** An amount in minor units (tiyn, cents) and an ISO currency code. Never floating point. */
+/** Minor units (tiyn, cents), never floating point. */
 public record Money(long amountMinor, String currency) {
 
     public static final String DEFAULT_CURRENCY = "KZT";
@@ -21,7 +21,7 @@ public record Money(long amountMinor, String currency) {
         return new Money(0, currency);
     }
 
-    /** Adds two amounts of the same currency; mixing currencies is a programming error. */
+    /** Mixing currencies is a programming error. */
     public Money plus(Money other) {
         if (!currency.equals(other.currency)) {
             throw new IllegalArgumentException("Cannot add " + other.currency + " to " + currency);

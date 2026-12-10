@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 
-/** Request and response bodies of the booking API. */
 public final class BookingDtos {
 
     private BookingDtos() {

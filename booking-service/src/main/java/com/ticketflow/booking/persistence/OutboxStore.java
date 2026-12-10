@@ -11,10 +11,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
 
-/**
- * Public entry to outbox_events. add() joins the caller's transaction, so the event row is
- * committed or rolled back together with the booking change.
- */
+/** add() joins the caller's transaction, so the event is committed or rolled back with the booking change. */
 @Repository
 public class OutboxStore {
 
@@ -26,16 +23,12 @@ public class OutboxStore {
         this.outbox = outbox;
     }
 
-    /**
-     * Stores the event as it will appear on Kafka; the row id is the event's messageId. The relay
-     * runs on another thread, so the current correlation id is stored with it.
-     */
+    /** The relay runs on another thread, so the current correlation id is stored with the event. */
     public void add(TicketFlowEvent event) {
         outbox.save(new OutboxEventEntity(event.messageId(), Topics.of(event), event.bookingId().toString(),
                 toJson(event), CorrelationId.current(), event.occurredAt()));
     }
 
-    /** Oldest unpublished events, locked until the caller's transaction ends. */
     public List<OutboxMessage> lockUnpublished(int limit) {
         return outbox.lockUnpublished(limit).stream()
                 .map(row -> new OutboxMessage(row.getId(), row.getTopic(), fromJson(row.getPayload()),
