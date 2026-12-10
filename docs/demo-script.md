@@ -1,20 +1,19 @@
 # Demo script
 
-Start from a clean checkout with the merged Booking and Catalog saga handlers. Keep the default `REFUND_WINDOW_HOURS=24`. Run all Compose commands against the same project.
+Target length: 8 minutes. Every step has a time budget, what to run, what to say and what must appear on screen. Run all commands from the repository root. Keep the default `REFUND_WINDOW_HOURS=24`.
 
-| Step | Run | Expected result |
-| --- | --- | --- |
-| 1 | Start Compose with the commands below. Open [observability.http](../http/observability.http) and run readiness. | Gateway returns `UP`. |
-| 2 | Run [auth.http](../http/auth.http) from register through the attendee's admin-list request. | Registration, login and profile succeed. Anonymous profile returns 401. Admin list as attendee returns 403. |
-| 3 | In [bookings.http](../http/bookings.http), log in with the three demo users and run the success path. | Booking becomes CONFIRMED, payment SUCCEEDED, seats SOLD. |
-| 4 | In the same file, run cancellation with refund and the declined payment. Then run [bookings-no-refund.http](../http/bookings-no-refund.http). | The far show refunds, the near show does not, the declined payment cancels the booking. The respective seats become AVAILABLE. |
-| 5 | Run the catalog-down request in bookings.http. Start Catalog again and wait for recovery. | Booking returns 503 with `Retry-After: 10`. |
-| 6 | Run the malformed Kafka event command in the DLT section below. | The demo event appears on `inventory.events.DLT`. |
-| 7 | Run the Prometheus requests in observability.http. | All six targets are up and the business counters have data. |
+| Step | Topic | Budget | Speaker |
+| --- | --- | --- | --- |
+| 1 | Start and readiness | 0:45 | C |
+| 2 | Authentication and roles | 1:00 | A |
+| 3 | Successful booking | 1:30 | B |
+| 4 | Declined payment, cancellation and refund | 1:45 | B and D |
+| 5 | Catalog down, circuit breaker | 1:15 | B |
+| 6 | Malformed event, dead-letter topic | 0:45 | B |
+| 7 | Prometheus and business metrics | 1:00 | D |
+| | Total | 8:00 | |
 
-The saga is asynchronous. Repeat the relevant GET until its expected state appears before moving on.
-
-Run every command from the repository root. Start the stack with the debug override so Prometheus (9090) and Kafka (9094) are reachable from the host:
+## Before the demo (not counted)
 
 ```sh
 cp .env.example .env            # once; never commit .env
@@ -22,9 +21,104 @@ docker compose -f docker-compose.yml -f infra/compose.debug.yml up --build -d --
 docker compose ps               # every service "healthy"
 ```
 
-## Observability
+Open `http/auth.http`, `http/bookings.http`, `http/bookings-no-refund.http` and `http/observability.http` in the IDE. Open http://localhost:9090/targets in a browser tab. Log in with the three demo users first (admin, organiser, attendee at `@ticketflow.test`, password `LocalDemo123!`), so the tokens are ready.
 
-### 1. Liveness and readiness probes
+The saga is asynchronous. After each action repeat the GET until the expected state appears (usually 1 to 3 seconds).
+
+## Step 1. Start and readiness (0:45)
+
+Run: `docker compose ps`, then `curl -fsS http://localhost:8080/actuator/health/readiness`.
+
+Say: one gateway in front of four services, one PostgreSQL with a database per service, Kafka for events.
+
+Expect: all containers `healthy`, gateway returns `{"status":"UP"}`.
+
+## Step 2. Authentication and roles (1:00)
+
+Run `http/auth.http` from register through the attendee's admin-list request.
+
+Say: JWT with roles, validated at the gateway and again in each service.
+
+Expect: registration, login and profile succeed. Anonymous profile returns 401. Admin list as attendee returns 403.
+
+## Step 3. Successful booking (1:30)
+
+Run the success path in `http/bookings.http`: pick a show, create the booking with `tok_ok`, repeat the GET.
+
+Say: booking asks catalog for a price quote over REST, holds the seats, then payment charges the card. All of it is events on Kafka.
+
+Expect: booking `CONFIRMED`, payment `SUCCEEDED`, seats `SOLD`.
+
+## Step 4. Declined payment, cancellation and refund (1:45)
+
+Run in `http/bookings.http`: the booking with `tok_declined`, then cancellation of a confirmed booking for the far show. Then run `http/bookings-no-refund.http` (show starts in about 2 hours).
+
+Say: a failed payment cancels the booking and releases the seats (compensation). Refund happens only if the show starts at least 24 hours away.
+
+Expect:
+- declined payment: booking `CANCELLED` with reason `PAYMENT_FAILED`, seats `AVAILABLE`;
+- far show: `refundEligible` true, payment `REFUNDED`, seats `AVAILABLE`;
+- near show: `refundEligible` false, payment stays `SUCCEEDED`, seats `AVAILABLE`.
+
+## Step 5. Catalog down, circuit breaker (1:15)
+
+```sh
+docker compose stop catalog-service
+```
+
+Run the catalog-down request in `http/bookings.http` two or three times, then:
+
+```sh
+docker compose start catalog-service
+```
+
+Wait 10 to 20 seconds and repeat the request.
+
+Say: the breaker opens after repeated failures, so booking answers fast with a clear error instead of hanging.
+
+Expect: `503` with `Retry-After: 10`. After catalog is back, bookings work again.
+
+## Step 6. Malformed event, dead-letter topic (0:45)
+
+```sh
+echo 'bad|{not json' | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server kafka:9092 --topic inventory.events \
+  --property parse.key=true --property key.separator='|'
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
+  --topic inventory.events.DLT --from-beginning --timeout-ms 8000
+```
+
+Say: a message that cannot be parsed is not retried forever, it goes to the dead-letter topic and the consumer keeps working.
+
+Expect: the bad message is printed from `inventory.events.DLT`. A malformed record can appear once per subscribing consumer group.
+
+## Step 7. Prometheus and business metrics (1:00)
+
+Open http://localhost:9090/targets, then run the queries from `http/observability.http`.
+
+Say: every service exposes metrics with an `application` tag. Business counters: `bookings_total`, `payments_processed_total` (tag `result`), `seats_held_total`, `users_registered_total`.
+
+Expect: six targets `up` and counters with data after the earlier steps.
+
+## If something goes wrong during the demo
+
+| Problem | Quick fix |
+| --- | --- |
+| Booking stays `PENDING` | Wait 3 seconds and repeat the GET. If still pending, check `docker compose logs booking-service payment-service`. |
+| 401 on every request | The token expired. Log in again and update the token variable. |
+| Port 8080 busy | Stop the other process or `docker compose down`, then start again. |
+| Catalog does not recover | Wait the full 10 seconds of the open breaker, then retry. |
+| A service is `unhealthy` | `docker compose restart <service>` and wait for `healthy`. |
+
+## After the demo
+
+```sh
+docker compose -f docker-compose.yml -f infra/compose.debug.yml down   # add -v to also drop the volumes
+```
+
+## Extra checks (not part of the 8 minutes)
+
+### Liveness and readiness probes
 
 ```sh
 for s in gateway identity-service catalog-service booking-service payment-service; do
@@ -46,7 +140,7 @@ docker compose start postgres   # readiness returns to 200 after a few seconds
 
 The four database services return readiness 503 while liveness stays 200. Gateway readiness checks its own state.
 
-### 2. Prometheus scrapes all 6 targets
+### Prometheus scrapes all 6 targets
 
 Open <http://localhost:9090/targets>, or:
 
@@ -57,7 +151,7 @@ curl -s 'http://localhost:9090/api/v1/targets?state=active' \
 
 Expected: `gateway:8080`, `identity-service:8080`, `catalog-service:8080`, `booking-service:8080`, `payment-service:8080` and `localhost:9090` (Prometheus itself), all `up`.
 
-### 3. Business metrics
+### Business metrics
 
 Query in the Prometheus UI (Graph tab):
 
@@ -71,7 +165,7 @@ Query in the Prometheus UI (Graph tab):
 
 The booking counter is exported as `bookings_total`.
 
-### 4. Follow one request by its correlation id
+### Follow one request by its correlation id
 
 ```sh
 CID=demo-$(date +%s)
@@ -85,11 +179,9 @@ for s in gateway identity-service catalog-service booking-service payment-servic
 done
 ```
 
-Expected: JSON (ECS) log lines such as `"message":"GET /api/v1/payments -> 200","correlationId":"demo-..."` in identity-service and payment-service. Without the header, the gateway creates an id and returns it in `X-Correlation-Id`.
+Expected: JSON (ECS) log lines such as `"message":"GET /api/v1/payments ...","correlationId":"demo-..."` in identity-service and payment-service. Without the header, the gateway creates an id and returns it in `X-Correlation-Id`.
 
 Through the booking flow (`POST /api/v1/bookings`) the same id also reaches catalog (REST quote call, forwarded by the RestClient interceptor) and payment (Kafka header `X-Correlation-Id`).
-
-Use the booking scenario after the Catalog saga handlers are available in the running build.
 
 ## Payment flow over Kafka (without catalog and booking)
 
@@ -137,7 +229,3 @@ Expected: status REFUNDED, refund reason `Booking cancelled: USER_REQUEST`, `pay
 ### DLT on the local demo broker
 
 Malformed event: `echo 'bad|{not json' | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic inventory.events --property parse.key=true --property key.separator='|'` goes straight to `inventory.events.DLT` (read it with the consumer command above and `--topic inventory.events.DLT`). A malformed record can appear once per subscribing consumer group. Verify the demo payload is present.
-
-```sh
-docker compose -f docker-compose.yml -f infra/compose.debug.yml down   # stop; add -v to also drop the volumes
-```
