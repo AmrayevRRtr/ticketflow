@@ -65,7 +65,7 @@ import org.testcontainers.kafka.KafkaContainer;
         "ticketflow.kafka.retry-interval=200ms"
 })
 @ActiveProfiles("stub-catalog")
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class BookingSagaIT {
 
     static final String JWT_SECRET = "integration-test-secret-with-32-plus-chars";

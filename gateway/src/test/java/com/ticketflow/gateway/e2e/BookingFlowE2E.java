@@ -29,7 +29,7 @@ import static org.awaitility.Awaitility.await;
  * End-to-end test of the whole system: builds and starts docker-compose.yml and talks only to the gateway.
  * Runs with {@code mvn -pl gateway -am verify -Pe2e}; port 8080 must be free.
  */
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class BookingFlowE2E {
 

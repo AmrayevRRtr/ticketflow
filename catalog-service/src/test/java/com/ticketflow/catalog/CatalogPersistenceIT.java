@@ -52,7 +52,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @MockitoSpyBean(types = CatalogStore.class)
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class CatalogPersistenceIT {
 
     private static final String SHOWS = "/api/v1/shows";

@@ -57,7 +57,7 @@ import org.testcontainers.kafka.KafkaContainer;
         "spring.jpa.properties.hibernate.generate_statistics=true",
         "ticketflow.kafka.retry-interval=200ms"
 })
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 @AutoConfigureObservability(tracing = false)
 class PaymentIT {
 

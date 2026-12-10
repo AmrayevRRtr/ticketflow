@@ -52,7 +52,7 @@ import org.testcontainers.kafka.KafkaContainer;
 })
 @ActiveProfiles("test")
 @AutoConfigureObservability(tracing = false)
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class CatalogBookingIT {
 
     @Container
