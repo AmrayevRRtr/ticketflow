@@ -153,7 +153,7 @@ booking-service calls catalog-service GET /api/v1/shows/{id}/quote. Spring HTTP 
 ## 8. Observability and quality
 
 - Actuator exposes only health, info, prometheus; liveness and readiness probes enabled, readiness includes the database. Actuator is not routed through the gateway.
-- Business metrics: users_registered_total (identity), seats_held_total (catalog), bookings_created_total (booking), payments_processed_total with tag result (payment). All metrics carry the tag application.
+- Business metrics: users_registered_total (identity), seats_held_total (catalog), bookings_total (booking), payments_processed_total with tag result (payment). All metrics carry the tag application.
 - Logs: Spring Boot structured JSON logging, MDC key correlationId, propagated through REST calls and Kafka headers.
 - Bonus (owner D): an end-to-end test of the business process (success and payment declined) run with Testcontainers against docker-compose.yml, and GitHub Actions CI that builds and tests every pull request.
 - Bonus (owner C): caching of show details (Caffeine).

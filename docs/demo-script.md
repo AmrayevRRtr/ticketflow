@@ -69,7 +69,7 @@ Query in the Prometheus UI (Graph tab):
 | `seats_held_total`, `bookings_total` | catalog and booking |
 | `count by (application) (jvm_info)` | one series per service: every meter carries the `application` tag |
 
-The live Booking counter is exported as `bookings_total`. The contract currently lists `bookings_created_total`. Booking and Quality can reconcile the metric name before release.
+The booking counter is exported as `bookings_total`.
 
 ### 4. Follow one request by its correlation id
 
