@@ -36,7 +36,7 @@ import org.testcontainers.kafka.KafkaContainer;
         "ticketflow.security.jwt.issuer=" + CatalogUnavailableIT.JWT_ISSUER,
         "ticketflow.security.jwt.ttl-minutes=15"
 })
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class CatalogUnavailableIT {
 
     static final String JWT_SECRET = "integration-test-secret-with-32-plus-chars";

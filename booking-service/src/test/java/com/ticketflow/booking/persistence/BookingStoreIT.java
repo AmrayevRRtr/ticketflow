@@ -34,7 +34,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @DataJpaTest(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({BookingStore.class, BookingEntityMapperImpl.class})
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class BookingStoreIT {
 
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.MICROS);

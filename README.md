@@ -5,6 +5,7 @@ TicketFlow is an event ticketing system. Attendees book seats for shows through 
 ## Prerequisites
 
 - Git, Docker Engine or Docker Desktop, and the Docker Compose plugin. Start Docker before building the stack.
+  Tests that use Testcontainers are skipped when Docker is not running, and the end-to-end test runs only with `mvn -pl gateway -am verify -Pe2e` (requires running Docker and a free port 8080).
 - Java 21 and Maven for running the tests from the host.
 - Host port 8080 for the gateway. The optional debug configuration also uses ports 9090 and 9094.
 
@@ -72,7 +73,7 @@ mvn verify
 mvn -pl catalog-service -am verify
 ```
 
-`verify` runs unit tests, MVC slice tests and Testcontainers integration tests. The separate Maven profile for the Compose end-to-end suite is pending. Use the booking walkthrough for the full-stack demo. See [the testing guide](docs/testing.md) for module test setup.
+`verify` runs unit tests, MVC slice tests and Testcontainers integration tests. Use the booking walkthrough for the full-stack demo. See [the testing guide](docs/testing.md) for module test setup.
 
 ## Troubleshooting
 

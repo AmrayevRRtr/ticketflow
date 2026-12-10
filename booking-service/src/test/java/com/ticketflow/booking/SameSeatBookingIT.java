@@ -57,7 +57,7 @@ import org.testcontainers.kafka.KafkaContainer;
         "ticketflow.security.jwt.ttl-minutes=15"
 })
 @ActiveProfiles("stub-catalog")
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class SameSeatBookingIT {
 
     static final String JWT_SECRET = "integration-test-secret-with-32-plus-chars";
