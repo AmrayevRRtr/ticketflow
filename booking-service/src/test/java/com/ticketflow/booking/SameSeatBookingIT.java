@@ -45,13 +45,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 
 /**
- * Booking side of "parallel bookings of the same seat" (phase 2, done together with member C).
- *
- * <p>booking-service does not lock seats: the quote is not a reservation, so all parallel POSTs
- * succeed as PENDING. The seat is decided later, in catalog-service, where the Seat @Version lets
- * exactly one hold win (that half is tested in catalog-service by C). Here the test plays catalog
- * and payment with that outcome (one SeatsHeld + PaymentSucceeded, the rest SeatsHoldRejected)
- * and proves that booking-service ends with exactly one CONFIRMED booking and the others REJECTED.
+ * booking-service does not lock seats, so all parallel POSTs are PENDING; catalog's Seat @Version picks
+ * one winner. The test plays catalog and payment and checks one CONFIRMED booking, the rest REJECTED.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         // Cached contexts close at JVM exit, after the containers stopped: a running OutboxRelay

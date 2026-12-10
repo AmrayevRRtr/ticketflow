@@ -35,11 +35,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 
-/**
- * The transactional outbox survives a Kafka outage: with the broker paused a booking is still
- * created (201) and its BookingCreated waits in outbox_events; once Kafka is back, OutboxRelay
- * delivers it and marks the row published.
- */
+/** With Kafka paused a booking is still created; its BookingCreated is delivered once Kafka is back. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         // Cached contexts close at JVM exit, after the containers stopped: a running OutboxRelay
         // must give up on the dead database quickly instead of the default 30 s.
@@ -129,7 +125,6 @@ class OutboxRelayIT {
         assertThat(outboxRows(bookingId, "published_at is not null")).isEqualTo(1);
     }
 
-    /** Reads booking.events from the start until BookingCreated for this booking arrives. */
     private JsonNode awaitBookingCreated(UUID bookingId) throws Exception {
         Map<String, Object> config = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),

@@ -8,11 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-/**
- * Test double for integration tests that do not run catalog-service (profile stub-catalog, see
- * catalog.StubProfile): every quote is a PUBLISHED show in 30 days with every seat AVAILABLE at
- * 5 000 KZT. Without that profile the real HttpCatalogGateway is used.
- */
+/** Profile stub-catalog: every quote is a PUBLISHED show in 30 days with all seats AVAILABLE at 5 000 KZT. */
 @Component
 @Profile("stub-catalog")
 class StubCatalogGateway implements CatalogGateway {

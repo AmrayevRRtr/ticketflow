@@ -7,10 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/**
- * The Booking aggregate: a user's seats for one show. All status changes go through the methods
- * below, which enforce the transitions of {@link BookingStatus} and the cancel rule.
- */
+/** All status changes go through these methods, which enforce the BookingStatus transitions and the cancel rule. */
 public class Booking {
 
     public static final int MAX_SEATS = 6;
@@ -44,10 +41,7 @@ public class Booking {
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
     }
 
-    /**
-     * A new PENDING booking: 1 to 6 seats, no seat twice, one currency, a show that has not started.
-     * The total is the sum of the seat prices.
-     */
+    /** 1 to 6 seats, no seat twice, one currency, and the show has not started. */
     public static Booking create(UUID userId, UUID showId, Instant showStartsAt, List<BookingItem> items, Instant now) {
         if (!now.isBefore(showStartsAt)) {
             throw new BookingRuleException("The show has already started");
@@ -72,17 +66,15 @@ public class Booking {
                 BookingStatus.PENDING, null, false, now, now);
     }
 
-    /** Payment succeeded: PENDING -> CONFIRMED. */
     public void confirm(Instant now) {
         moveTo(BookingStatus.CONFIRMED, now);
     }
 
-    /** Catalog could not hold the seats: PENDING -> REJECTED. */
     public void reject(Instant now) {
         moveTo(BookingStatus.REJECTED, now);
     }
 
-    /** Payment failed (compensation): PENDING -> CANCELLED with reason PAYMENT_FAILED. Nothing was paid, so no refund. */
+    /** Nothing was paid, so there is no refund. */
     public void cancelAfterPaymentFailure(Instant now) {
         moveTo(BookingStatus.CANCELLED, now);
         cancelReason = CancelReason.PAYMENT_FAILED;
@@ -90,9 +82,8 @@ public class Booking {
     }
 
     /**
-     * The owner (or ADMIN) cancels: only a CONFIRMED booking and only before the show starts.
-     * The seats are always released; the money is refunded only if the show starts in at least
-     * refundWindow from now (exactly the window still counts). Returns that refund decision.
+     * Only a CONFIRMED booking and only before the show. Returns the refund decision: true if the show
+     * starts at least refundWindow from now (exactly the window still counts).
      */
     public boolean cancelByUser(Instant now, Duration refundWindow) {
         if (refundWindow.isNegative()) {

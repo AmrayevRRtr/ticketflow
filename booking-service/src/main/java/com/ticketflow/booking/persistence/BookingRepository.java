@@ -15,14 +15,10 @@ import org.springframework.data.jpa.repository.Query;
 
 interface BookingRepository extends JpaRepository<BookingEntity, UUID> {
 
-    /** The booking and its items in one query (left join). */
     @EntityGraph(attributePaths = "items")
     Optional<BookingEntity> findWithItemsById(UUID id);
 
-    /**
-     * The list endpoint: a projection straight into BookingSummary, without items, so a page is one
-     * select plus one count, never one query per booking (no N+1). A null filter means "any".
-     */
+    /** Projection without items: one select plus one count per page, no N+1. A null filter means "any". */
     @Query(value = """
             select new com.ticketflow.booking.domain.BookingSummary(
                 b.id, b.userId, b.showId, b.status, b.totalMinor, b.currency, b.showStartsAt, b.createdAt)

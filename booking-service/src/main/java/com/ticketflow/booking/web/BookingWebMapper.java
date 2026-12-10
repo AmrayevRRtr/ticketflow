@@ -15,7 +15,6 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingConstants;
 
-/** MapStruct mapper between API bodies and application/domain objects. */
 @Mapper(componentModel = MappingConstants.ComponentModel.SPRING)
 interface BookingWebMapper {
 

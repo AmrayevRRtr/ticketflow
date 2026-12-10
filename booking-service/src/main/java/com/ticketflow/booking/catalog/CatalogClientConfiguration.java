@@ -12,16 +12,12 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.support.RestClientAdapter;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 
-/** Builds the catalog HTTP client and its circuit breaker from CatalogProperties. Not used with the stub profile. */
 @Configuration(proxyBeanMethods = false)
 @Profile("!" + StubProfile.NAME)
 @EnableConfigurationProperties(CatalogProperties.class)
 class CatalogClientConfiguration {
 
-    /**
-     * The injected builder already carries the correlation id interceptor from common.logging;
-     * we add the timeouts, the base URL and the bearer token forwarding.
-     */
+    /** The injected builder already has the correlation id interceptor from common.logging. */
     @Bean
     CatalogClient catalogClient(RestClient.Builder builder, CatalogProperties properties) {
         var requestFactory = new SimpleClientHttpRequestFactory();
@@ -41,10 +37,7 @@ class CatalogClientConfiguration {
         return circuitBreaker(properties.breaker());
     }
 
-    /**
-     * Count-based window of the last N calls. 4xx answers (unknown show or seat) are the caller's
-     * problem, not a sick catalog, so they do not count as failures.
-     */
+    /** 4xx answers (unknown show or seat) are the caller's fault, not a sick catalog, so they are not failures. */
     static CircuitBreaker circuitBreaker(CatalogProperties.Breaker breaker) {
         CircuitBreakerConfig config = CircuitBreakerConfig.custom()
                 .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)

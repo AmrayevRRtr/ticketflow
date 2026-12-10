@@ -9,7 +9,6 @@ import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-/** One row of outbox_events: an event waiting for (or already sent by) OutboxRelay. */
 @Entity
 @Table(name = "outbox_events")
 class OutboxEventEntity {
