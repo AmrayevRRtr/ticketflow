@@ -33,7 +33,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-/** The six payment endpoints of contract section 4. Payments are created only from Kafka events. */
+/** Payments are created only from Kafka events, never through this API. */
 @RestController
 @RequestMapping("/api/v1/payments")
 @Tag(name = "Payments")

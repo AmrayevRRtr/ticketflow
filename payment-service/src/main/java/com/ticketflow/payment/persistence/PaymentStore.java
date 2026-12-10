@@ -15,7 +15,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Repository;
 
-/** The only public class of the persistence package: it takes and returns domain objects, never entities. */
+/** The only public class of the persistence package, so entities never leave it. */
 @Repository
 public class PaymentStore {
 

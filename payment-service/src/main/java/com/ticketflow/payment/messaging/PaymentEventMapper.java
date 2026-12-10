@@ -12,7 +12,6 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingConstants;
 
-/** MapStruct mapper between Kafka events (common.event) and the payment application and domain. */
 @Mapper(componentModel = MappingConstants.ComponentModel.SPRING, imports = Money.class)
 interface PaymentEventMapper {
 

@@ -1,6 +1,5 @@
 package com.ticketflow.payment.domain;
 
-/** The provider's answer: approved, or declined with a reason. */
 public record ChargeResult(boolean approved, FailureReason failureReason) {
 
     public static ChargeResult approve() {

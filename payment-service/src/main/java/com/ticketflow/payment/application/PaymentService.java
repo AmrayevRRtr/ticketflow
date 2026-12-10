@@ -27,7 +27,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Payment use cases: charge a booking, read with ownership checks, refund and statistics. */
 @Service
 public class PaymentService {
 
@@ -53,12 +52,7 @@ public class PaymentService {
         this.clock = clock;
     }
 
-    /**
-     * Charges a booking for the SeatsHeld message messageId, with up to 3 attempts, and stores the
-     * payment with every attempt. A message that was already processed is skipped, and a booking
-     * that already has a payment is not charged again. Either way the stored payment is returned,
-     * so the caller can publish its result again (needed when the first publish failed).
-     */
+    /** A repeated message is not charged again, but the stored payment is returned so its result can be published again. */
     @Transactional
     public Payment charge(UUID messageId, ChargeCommand command) {
         idempotency.runOnce(messageId, CONSUMER, () -> chargeOnce(command));
@@ -122,12 +116,8 @@ public class PaymentService {
     }
 
     /**
-     * Refund triggered by the BookingCancelled message messageId (contract v1.5). booking-service
-     * decides refundEligible: true only when the show starts in at least REFUND_WINDOW_HOURS.
-     * The whole payment is refunded only when the cancel is eligible and the payment is SUCCEEDED;
-     * everything else is ignored and logged. A processed message is skipped, and the status check
-     * is the second line of defence, so a repeated cancel refunds once. Not @Audited: the person's
-     * action is the booking cancel, audited by booking-service with the same correlation id.
+     * booking-service decides refundEligible from REFUND_WINDOW_HOURS (contract v1.5); only a SUCCEEDED payment is refunded.
+     * Not @Audited: the user's action is the booking cancel, which booking-service audits.
      */
     @Transactional
     public void refundCancelledBooking(UUID messageId, UUID bookingId, String reason, boolean refundEligible) {

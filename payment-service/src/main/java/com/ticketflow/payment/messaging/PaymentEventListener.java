@@ -15,12 +15,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
-/**
- * Kafka entry point of payment-service (the messaging counterpart of the web package).
- * SeatsHeld: charge and publish PaymentSucceeded or PaymentFailed (key = bookingId).
- * BookingCancelled: refund a SUCCEEDED payment when refundEligible is true. Other events are ignored.
- * An exception makes the shared error handler retry 3 times and then send the record to the DLT.
- */
+/** An exception makes the shared error handler retry 3 times and then send the record to the DLT. */
 @Component
 public class PaymentEventListener {
 

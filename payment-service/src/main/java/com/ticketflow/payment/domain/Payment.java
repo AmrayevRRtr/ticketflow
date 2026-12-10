@@ -6,11 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/**
- * The payment of one booking and its provider attempts.
- * Rules: the amount is positive, at most 3 attempts, only a provider error is retried,
- * and only a SUCCEEDED payment can be refunded, once.
- */
+/** Rules: positive amount, at most 3 attempts, only a provider error is retried, only SUCCEEDED can be refunded. */
 public class Payment {
 
     public static final int MAX_ATTEMPTS = 3;
@@ -50,7 +46,6 @@ public class Payment {
                 List.of(), null, null, now, now);
     }
 
-    /** Stores the provider's answer and moves the payment to SUCCEEDED or FAILED when it is final. */
     public void recordAttempt(boolean approved, FailureReason reason, Instant now) {
         if (status != PaymentStatus.PENDING) {
             throw new PaymentRuleException("Only a pending payment can be charged");
@@ -68,7 +63,6 @@ public class Payment {
         }
     }
 
-    /** True while the provider should be called again. */
     public boolean needsAnotherAttempt() {
         return status == PaymentStatus.PENDING;
     }
