@@ -17,7 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** Table payments. Used only inside the persistence package; PaymentStore returns domain objects. */
+/** Never leaves the persistence package; PaymentStore returns domain objects. */
 @Entity
 @Table(name = "payments")
 public class PaymentEntity {

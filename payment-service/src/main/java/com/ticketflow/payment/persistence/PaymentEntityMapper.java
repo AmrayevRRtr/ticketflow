@@ -9,7 +9,6 @@ import org.mapstruct.Mapping;
 import org.mapstruct.MappingConstants;
 import org.mapstruct.MappingTarget;
 
-/** MapStruct mapper between the Payment aggregate and its JPA entities. */
 @Mapper(componentModel = MappingConstants.ComponentModel.SPRING, imports = Money.class)
 interface PaymentEntityMapper {
 

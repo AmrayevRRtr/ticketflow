@@ -3,7 +3,7 @@ package com.ticketflow.payment.domain;
 import java.time.Instant;
 import java.util.Objects;
 
-/** One call to the payment provider. failureReason is null when the attempt was approved. */
+/** failureReason is null when the attempt was approved. */
 public record PaymentAttempt(int number, boolean approved, FailureReason failureReason, Instant attemptedAt) {
 
     public PaymentAttempt {

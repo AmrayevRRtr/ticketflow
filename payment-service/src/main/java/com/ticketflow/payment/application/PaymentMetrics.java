@@ -9,10 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
-/**
- * Business metric payments_processed_total{result=succeeded|failed|refunded} (contract section 8).
- * The counters are registered at startup, so Prometheus shows them with 0 before the first payment.
- */
+/** Counters are registered at startup, so Prometheus shows 0 before the first payment. */
 @Component
 public class PaymentMetrics {
 

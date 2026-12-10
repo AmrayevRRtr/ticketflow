@@ -15,7 +15,6 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Table payment_attempts, the many side of Payment 1..* PaymentAttempt. */
 @Entity
 @Table(name = "payment_attempts")
 public class PaymentAttemptEntity {

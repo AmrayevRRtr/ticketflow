@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 
-/** Request and response bodies of the payment API. */
 public final class PaymentDtos {
 
     private PaymentDtos() {

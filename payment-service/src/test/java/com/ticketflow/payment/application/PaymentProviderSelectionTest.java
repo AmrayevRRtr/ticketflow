@@ -6,7 +6,6 @@ import com.ticketflow.payment.domain.PaymentProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
-/** Checks that payments.provider picks exactly one provider bean. */
 class PaymentProviderSelectionTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()

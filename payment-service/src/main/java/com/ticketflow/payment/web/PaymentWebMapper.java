@@ -11,7 +11,6 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingConstants;
 
-/** MapStruct mapper from domain objects to API responses. */
 @Mapper(componentModel = MappingConstants.ComponentModel.SPRING)
 interface PaymentWebMapper {
 

@@ -49,11 +49,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 
-/**
- * The Testcontainers IT of payment-service and the template the other services copy (docs/testing.md):
- * PostgreSQL through @ServiceConnection, Kafka through KafkaContainer + @DynamicPropertySource,
- * the real Flyway schema and a locally signed JWT.
- */
+/** Template for the other services' ITs, see docs/testing.md. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ticketflow.security.jwt.secret=" + PaymentIT.JWT_SECRET,
         "ticketflow.security.jwt.issuer=" + PaymentIT.JWT_ISSUER,

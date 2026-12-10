@@ -7,10 +7,7 @@ import com.ticketflow.payment.domain.PaymentProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-/**
- * Demo provider (contract section 4): tok_ok approves, tok_declined is declined,
- * tok_flaky fails twice with a provider error and then approves, any other token is unknown.
- */
+/** Demo tokens from the contract: tok_ok, tok_declined, tok_flaky (two provider errors, then approved). */
 @Component
 @ConditionalOnProperty(name = "payments.provider", havingValue = "stub", matchIfMissing = true)
 public class StubPaymentProvider implements PaymentProvider {
