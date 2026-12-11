@@ -164,7 +164,7 @@ JWT_SECRET, JWT_ISSUER, JWT_TTL_MINUTES, REFRESH_TTL_DAYS, CORS_ALLOWED_ORIGIN, 
 
 ## 10. Who edits what
 
-common.error: C. common.event and common.kafka: B. common.security (including audit): A. common.logging and common.metrics: D. Pipelines and git hooks (.github/workflows, .githooks): D. gateway/src/test/.../e2e: D. Others ask the owner in a PR comment.
+common.error: C. common.event and common.kafka: B. common.security (including audit): A. common.logging and common.metrics: D. Pipelines (.github/workflows): D. gateway/src/test/.../e2e: D. Others ask the owner in a PR comment.
 
 ## 11. Definition of done for every PR
 

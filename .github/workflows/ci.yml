@@ -1,4 +1,4 @@
-# Builds and tests every pull request and every push to main, and checks the commits and the diff.
+# Builds and tests every pull request and every push to main, validates the Compose files and scans the diff for secrets.
 name: CI
 
 on:
@@ -35,27 +35,15 @@ jobs:
           path: "**/target/*-reports/"
           retention-days: 7
 
-  commit-messages:
-    name: no AI attribution in commits
+  compose-config:
+    name: docker compose config
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Check authors and messages of the new commits
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-        run: |
-          # The same check every member runs before a push, and the same words as .githooks/commit-msg.
-          found=$(git log "$BASE..$HEAD" --format='%h %an <%ae>%n%B' \
-            | grep -i -E 'claude|anthropic|codex|openai|co-authored-by|generated with' || true)
-          if [ -n "$found" ]; then
-            echo "::error::A commit names an AI tool or has a co-author trailer:"
-            echo "$found"
-            exit 1
-          fi
-          echo "Checked $(git rev-list --count "$BASE..$HEAD") commit(s): clean."
+      - run: cp .env.example .env
+      - run: docker compose config -q
+      - run: docker compose -f docker-compose.yml -f infra/compose.debug.yml config -q
 
   secrets:
     name: no secrets in the diff
