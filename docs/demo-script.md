@@ -100,6 +100,8 @@ Say: every service exposes metrics with an `application` tag. Business counters:
 
 Expect: six targets `up` and counters with data after the earlier steps.
 
+Optional: the same metrics are on the Grafana dashboard TicketFlow at http://localhost:3000.
+
 ## If something goes wrong during the demo
 
 | Problem | Quick fix |

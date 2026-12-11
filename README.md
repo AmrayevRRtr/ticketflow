@@ -32,6 +32,7 @@ Keep `.env` local. Its example values are for local development. Set your own da
 | Aggregated Swagger UI | <http://localhost:8080/swagger-ui.html> |
 | Gateway readiness | <http://localhost:8080/actuator/health/readiness> |
 | Prometheus targets (debug configuration) | <http://localhost:9090/targets> |
+| Grafana, dashboard TicketFlow (debug configuration) | <http://localhost:3000> |
 
 Use the debug override to expose Prometheus and the Kafka listener on loopback.
 
