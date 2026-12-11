@@ -89,13 +89,7 @@ mvn -pl catalog-service -am verify
 
 ## Contributing
 
-Enable the commit hooks once per clone.
-
-```sh
-git config core.hooksPath .githooks
-```
-
-Open feature-branch pull requests against `main`. CI runs `mvn verify` and checks the new commits and changes. [Hook instructions](.githooks/README.md) · [CI workflow](.github/workflows/ci.yml)
+Open feature-branch pull requests against `main`. CI runs `mvn verify`, validates the Compose files and scans the changes for secrets. [CI workflow](.github/workflows/ci.yml)
 
 See the [team and ownership list](TEAM.md), [service contract](docs/contract.md), [architecture](docs/architecture.md) and [library decisions](docs/adr/0001-libraries.md).
 
