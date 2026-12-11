@@ -8,9 +8,9 @@ Target length: 8 minutes. Every step has a time budget, what to run, what to say
 | 2 | Authentication and roles | 1:00 | A |
 | 3 | Successful booking | 1:30 | B |
 | 4 | Declined payment, cancellation and refund | 1:45 | B and D |
-| 5 | Catalog down, circuit breaker | 1:15 | B |
-| 6 | Malformed event, dead-letter topic | 0:45 | B |
-| 7 | Prometheus and business metrics | 1:00 | D |
+| 5 | Prometheus and business metrics | 1:00 | D |
+| 6 | Catalog down, circuit breaker | 1:15 | B |
+| 7 | Malformed event, dead-letter topic | 0:45 | B |
 | | Total | 8:00 | |
 
 ## Before the demo (not counted)
@@ -60,7 +60,17 @@ Expect:
 - far show: `refundEligible` true, payment `REFUNDED`, seats `AVAILABLE`;
 - near show: `refundEligible` false, payment stays `SUCCEEDED`, seats `AVAILABLE`.
 
-## Step 5. Catalog down, circuit breaker (1:15)
+## Step 5. Prometheus and business metrics (1:00)
+
+Open http://localhost:9090/targets, then run the queries from `http/observability.http`.
+
+Say: every service exposes metrics with an `application` tag. Business counters: `bookings_total`, `payments_processed_total` (tag `result`), `seats_held_total`, `users_registered_total`.
+
+Expect: six targets `up` and counters with data after the earlier steps.
+
+Optional: the same metrics are on the Grafana dashboard TicketFlow at http://localhost:3000.
+
+## Step 6. Catalog down, circuit breaker (1:15)
 
 ```sh
 docker compose stop catalog-service
@@ -78,7 +88,7 @@ Say: the breaker opens after repeated failures, so booking answers fast with a c
 
 Expect: `503` with `Retry-After: 10`. After catalog is back, bookings work again.
 
-## Step 6. Malformed event, dead-letter topic (0:45)
+## Step 7. Malformed event, dead-letter topic (0:45)
 
 ```sh
 echo 'bad|{not json' | docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
@@ -91,16 +101,6 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
 Say: a message that cannot be parsed is not retried forever, it goes to the dead-letter topic and the consumer keeps working.
 
 Expect: the bad message is printed from `inventory.events.DLT`. A malformed record can appear once per subscribing consumer group.
-
-## Step 7. Prometheus and business metrics (1:00)
-
-Open http://localhost:9090/targets, then run the queries from `http/observability.http`.
-
-Say: every service exposes metrics with an `application` tag. Business counters: `bookings_total`, `payments_processed_total` (tag `result`), `seats_held_total`, `users_registered_total`.
-
-Expect: six targets `up` and counters with data after the earlier steps.
-
-Optional: the same metrics are on the Grafana dashboard TicketFlow at http://localhost:3000.
 
 ## If something goes wrong during the demo
 
