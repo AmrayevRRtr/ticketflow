@@ -34,7 +34,7 @@ public class PaymentService {
     static final Instant SEARCH_END = Instant.parse("9999-12-31T00:00:00Z");
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentService.class);
 
-    /** Consumer name in processed_messages; the same as the Kafka consumer group. */
+    /** Consumer name in processed_messages */
     static final String CONSUMER = "payment-service";
 
     private final PaymentStore store;
@@ -116,8 +116,7 @@ public class PaymentService {
     }
 
     /**
-     * booking-service decides refundEligible from REFUND_WINDOW_HOURS (contract v1.5); only a SUCCEEDED payment is refunded.
-     * Not @Audited: the user's action is the booking cancel, which booking-service audits.
+     * booking-service decides refundEligible from REFUND_WINDOW_HOURS; only a SUCCEEDED payment is refunded.
      */
     @Transactional
     public void refundCancelledBooking(UUID messageId, UUID bookingId, String reason, boolean refundEligible) {
